@@ -38,12 +38,12 @@ public class ExperimentEnvironmentManager : MonoBehaviour
         }
 
         // 询问总控：当前组别是否允许水环境存在？
-        // (A组和B组允许，C组不允许)
+        // (A组和B组允许，C组和D组不允许)
         bool enableWaterEnv = ExperimentVisualControl.Instance.ShouldEnableWaterEnvironment();
 
         if (showDebugLog)
         {
-            string status = enableWaterEnv ? "保留水环境 (Group A/B)" : "移除水环境 (Group C)";
+            string status = enableWaterEnv ? "保留水环境 (Group A/B)" : "移除水环境 (Group C/D)";
             Debug.Log($"🧪 [环境控制] 执行模式: {status}");
         }
 

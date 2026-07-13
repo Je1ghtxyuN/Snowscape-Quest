@@ -9,9 +9,10 @@ public class ExperimentVisualControl : MonoBehaviour
 
     public enum ExperimentGroup
     {
-        GroupA_FullExperience, // 实验组：全特效 + 全环境
-        GroupB_NoVisuals,      // 对照组1：无视觉特效（但有水环境）
-        GroupC_NoWaterEnv      // 对照组2：无水环境（连瀑布和河都没了）
+        GroupA_FullExperience, // Full：环境增强 + 自我身体/视角视觉线索
+        GroupB_NoVisuals,      // Environment-only：环境增强，无自我身体/视角视觉线索
+        GroupC_NoWaterEnv,     // Baseline：无环境增强，无自我身体/视角视觉线索
+        GroupD_EgocentricOnly  // Egocentric-only：无环境增强，保留自我身体/视角视觉线索
     }
 
     [Header("当前实验分组")]
@@ -33,8 +34,9 @@ public class ExperimentVisualControl : MonoBehaviour
     /// </summary>
     public bool ShouldShowVisuals()
     {
-        // 只有 A 组显示特效
-        return currentGroup == ExperimentGroup.GroupA_FullExperience;
+        // A 组和 D 组显示自我身体/视角相关视觉反馈
+        return currentGroup == ExperimentGroup.GroupA_FullExperience
+            || currentGroup == ExperimentGroup.GroupD_EgocentricOnly;
     }
 
     /// <summary>
@@ -42,7 +44,8 @@ public class ExperimentVisualControl : MonoBehaviour
     /// </summary>
     public bool ShouldEnableWaterEnvironment()
     {
-        // A组 和 B组 都有水，只有 C组 没有
-        return currentGroup != ExperimentGroup.GroupC_NoWaterEnv;
+        // A 组和 B 组保留环境增强；C 组和 D 组关闭环境增强
+        return currentGroup == ExperimentGroup.GroupA_FullExperience
+            || currentGroup == ExperimentGroup.GroupB_NoVisuals;
     }
 }
