@@ -17,16 +17,16 @@ RenderSettings:
   m_Fog: 1
   m_FogColor: {r: 0.746, g: 0.843, b: 0.917, a: 1}
   m_FogMode: 3
-  m_FogDensity: 0.012
+  m_FogDensity: 0.007
   m_LinearFogStart: 0
   m_LinearFogEnd: 300
-  m_AmbientSkyColor: {r: 0.62, g: 0.736, b: 0.884, a: 1}
+  m_AmbientSkyColor: {r: 0.546, g: 0.652, b: 0.788, a: 1}
   m_AmbientEquatorColor: {r: 0.464, g: 0.569, b: 0.672, a: 1}
   m_AmbientGroundColor: {r: 0.405, g: 0.478, b: 0.539, a: 1}
   m_AmbientIntensity: 1
   m_AmbientMode: 1
   m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
-  m_SkyboxMaterial: {fileID: 2100000, guid: 0e51b3d2f16325549987d8d6070de3a1, type: 2}
+  m_SkyboxMaterial: {fileID: 2100000, guid: 429e1e4a419041ad960642d22f00620a, type: 2}
   m_HaloStrength: 0.5
   m_FlareStrength: 1
   m_FlareFadeSpeed: 3
@@ -539,8 +539,8 @@ Light:
   serializedVersion: 10
   m_Type: 1
   m_Shape: 0
-  m_Color: {r: 1, g: 0.95686275, b: 0.8392157, a: 1}
-  m_Intensity: 0.84
+  m_Color: {r: 1, g: 0.948, b: 0.858, a: 1}
+  m_Intensity: 1.04
   m_Range: 10
   m_SpotAngle: 30
   m_InnerSpotAngle: 21.80208
@@ -549,7 +549,7 @@ Light:
     m_Type: 2
     m_Resolution: -1
     m_CustomResolution: -1
-    m_Strength: 0.86
+    m_Strength: 0.88
     m_Bias: 0.05
     m_NormalBias: 0.4
     m_NearPlane: 0.2
@@ -598,13 +598,13 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 120680595}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.40821788, y: -0.23456968, z: 0.10938163, w: 0.8754261}
+  m_LocalRotation: {x: 0.24939968, y: 0.60776763, z: -0.20927118, w: 0.72430925}
   m_LocalPosition: {x: 0, y: 3, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 50, y: -30, z: 0}
+  m_LocalEulerAnglesHint: {x: 38, y: 80, z: 0}
 --- !u!114 &120680598
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -38608,7 +38608,7 @@ Transform:
   m_GameObject: {fileID: 4012400855924324571}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0.67093045, z: -0, w: 0.7415204}
-  m_LocalPosition: {x: 7.402, y: -21.339954, z: -24.755}
+  m_LocalPosition: {x: 9.552, y: -21.702, z: -24.975}
   m_LocalScale: {x: 28.669155, y: 28.669155, z: 28.669155}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -45532,7 +45532,7 @@ Skybox:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 672407634594783012}
   m_Enabled: 1
-  m_CustomSkybox: {fileID: 2100000, guid: 0e51b3d2f16325549987d8d6070de3a1, type: 2}
+  m_CustomSkybox: {fileID: 2100000, guid: 429e1e4a419041ad960642d22f00620a, type: 2}
 --- !u!114 &3755647326365241307
 MonoBehaviour:
   m_ObjectHideFlags: 0

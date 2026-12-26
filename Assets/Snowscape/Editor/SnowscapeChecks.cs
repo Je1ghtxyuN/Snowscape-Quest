@@ -41,11 +41,14 @@ public static class SnowscapeChecks
         var paths = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
         Require(paths.Contains(Main) && paths.Contains(Game), "Both game scenes must be enabled.");
         var meshes = Resources.LoadAll<Mesh>("Snowscape/Frostfolk");
-        Require(meshes.Length == 19 && meshes.Any(m => m.name == "Snowball"), $"Mesh count: {meshes.Length}");
+        var bindings = Resources.Load<TextAsset>("Snowscape/Frostfolk");
+        var joints = bindings ? bindings.text.Split('\n') : Array.Empty<string>();
+        Require(joints.Contains("joint11") && joints.Contains("joint15"), "Missing arm joints.");
+        Require(meshes.Length == 10 && meshes.Any(m => m.name == "Snowball"), $"Mesh count: {meshes.Length}");
         foreach (var mesh in meshes)
         {
             Require(mesh.vertexCount > 10 && mesh.bounds.size.sqrMagnitude > 0f, mesh.name);
-            Require(mesh.name == "Snowball" || mesh.bindposeCount == Snowscape.Models.SnowmanRig.Joints.Length,
+            Require(mesh.name == "Snowball" || mesh.bindposeCount == joints.Length,
                 "Invalid bind poses on " + mesh.name);
         }
         var snow = Resources.Load<Material>("SnowscapeSnow");
@@ -53,13 +56,29 @@ public static class SnowscapeChecks
             "Snowfall material, shader or atlas is missing.");
         var terrain = Resources.Load<Material>("AlpineGround");
         Require(terrain && terrain.shader && !ShaderUtil.ShaderHasError(terrain.shader) &&
-                terrain.GetTexture("_Snow") && terrain.GetTexture("_Cliff") && terrain.GetTexture("_Drift"),
+                terrain.GetTexture("_Snow") && terrain.GetTexture("_Cliff") && terrain.GetTexture("_Drift") &&
+                terrain.GetTexture("_Strata"),
                 "Terrain material, shader or maps missing.");
+        var sky = AssetDatabase.LoadAssetAtPath<Material>("Assets/Snowscape/Weather/WinterSky.mat");
+        Require(sky && sky.GetTexture("_Tex") && !ShaderUtil.ShaderHasError(sky.shader), "Sky or panorama missing.");
         var surface = Resources.Load<Material>("Snowscape/FrostfolkSurface");
         Require(surface && surface.GetTexture("_BaseMap") && surface.GetTexture("_BumpMap"), "Snowman maps missing.");
+        var storm = Resources.Load<Material>("Snowscape/StormSurface");
+        Require(storm && storm.GetTexture("_BaseMap") && storm.GetTexture("_BumpMap") &&
+                storm.GetTexture("_DetailAlbedoMap"), "Storm snowman maps missing.");
         var firs = Resources.LoadAll<Mesh>("Snowscape/AlpineFir");
-        Require(firs.Length == 9 && firs.All(m => m.vertexCount > 10) && Resources.Load<Material>("Snowscape/FirSurface"),
+        Require(firs.Length == 21 && firs.All(m => m.vertexCount > 10) && Resources.Load<Material>("Snowscape/FirSurface"),
             "Missing pine mesh or material.");
+        Require(Resources.LoadAll<Material>("Snowscape/AlpineFir").Any(m => m.name == "FirSprays" &&
+                m.GetTexture("_BaseMap")), "Missing fir needles.");
+        var cabins = Resources.LoadAll<Mesh>("Snowscape/Lodge");
+        Require(cabins.Length == 8 && cabins.All(m => m.vertexCount > 20) &&
+                Resources.LoadAll<Material>("Snowscape/Lodge").Any(m => m.shader && !ShaderUtil.ShaderHasError(m.shader)),
+                "Missing house models or surface.");
+        var ridges = Resources.LoadAll<Mesh>("Ridge");
+        Require(ridges.Length == 17 && ridges.All(m => m.vertexCount > 10 &&
+                m.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color)), "Incomplete terrain relief.");
+        StormRigChecks.CompareAttack();
 
         for (int seed = 0; seed < 128; ++seed)
         {
@@ -170,6 +189,8 @@ public static class SnowscapeChecks
                 if (frame < 5 || !GameSettings.Instance) return;
                 var menu = Object.FindObjectOfType<MainMenuController>(true);
                 Require(menu && SnowMenu.Get().Page == SnowMenu.Screen.Home, "Home menu did not start.");
+                Require(GameObject.Find("baofengxueren/Frostfolk/Body0"), "Menu snowman did not bind.");
+                CheckLandscape();
                 Capture("home");
                 menu.ShowDifficultyPanel();
                 Require(SnowMenu.Get().Page == SnowMenu.Screen.Difficulty, "Difficulty menu did not open.");
@@ -186,6 +207,7 @@ public static class SnowscapeChecks
                 Require(weather, "No snow controller in the game scene.");
                 if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
                     Require(weather.GetComponentsInChildren<ParticleSystem>().Length == 3, "Missing weather layers.");
+                CheckLandscape();
                 firstManager = game.GetInstanceID();
                 Capture("guide");
                 expectedKills = GameSettings.Instance.normalRounds.Sum(w => w.enemyCount);
@@ -307,6 +329,17 @@ public static class SnowscapeChecks
                 Debug.Log("[Snowscape] PASS menu, intro, physical spawns, model, parry, upgrades, victory, reload, defeat and return");
                 Finish(0);
                 break;
+        }
+    }
+
+    private static void CheckLandscape()
+    {
+        if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
+        foreach (string name in new[] { "Alpine rock", "Winter Lodge", "Alpine Fir" })
+        {
+            var root = GameObject.Find(name);
+            Require(root && root.transform.parent.GetComponent<MeshRenderer>() is { enabled: false } &&
+                    root.GetComponentInChildren<MeshFilter>().sharedMesh, $"No live replacement for {name}.");
         }
     }
 

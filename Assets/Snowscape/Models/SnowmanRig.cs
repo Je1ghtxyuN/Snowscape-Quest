@@ -4,200 +4,132 @@ using UnityEngine.SceneManagement;
 
 namespace Snowscape.Models
 {
-    /// <summary>Dress the storm rig without replacing its animator, hand socket or physics.</summary>
+    /// <summary>Replace only the storm snowman's renderers. The scene owns its entire skeleton.</summary>
     public static class SnowmanRig
     {
-        // Skinned mesh bindpose indices. The two arm chains terminate at joint12 and joint16.
-        public static readonly string[] Joints = {
-            "joint17", "joint1", "joint4", "joint6",
-            "joint9", "joint10", "joint11", "joint13", "joint14", "joint15"
-        };
-
         private const string ModelName = "Frostfolk";
+        private const string ModelPath = "Snowscape/Frostfolk";
+        private const string Menu = "Assets/Scenes/SnowmanGame/主菜单.unity";
         private static readonly Dictionary<string, Mesh> Parts = new Dictionary<string, Mesh>();
-        private static Material surface;
+        private static Material snow, costume;
+        private static string[] boneNames;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Register()
         {
             Parts.Clear();
-            surface = null;
+            snow = costume = null;
+            boneNames = null;
             SceneManager.sceneLoaded -= OnSceneLoaded;
             SceneManager.sceneLoaded += OnSceneLoaded;
         }
 
-        private static bool LoadParts()
+        private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
-            if (surface && Parts.TryGetValue("Body0", out var body) && body) return true;
+            if (scene.path != "Assets/Scenes/SnowmanGame/1.unity" && scene.path != Menu) return;
+            LoadParts();
+            // The menu's actor uses the original disabled EnemyAI and a live Animator.
+            foreach (var actor in Object.FindObjectsByType<EnemyAI>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                if (actor.gameObject.scene == scene && !actor.GetComponent<AdvancedEnemyAI>()) Apply(actor.gameObject);
+        }
+
+        private static void LoadParts()
+        {
+            if (snow && costume && Parts.TryGetValue("Body0", out var body) && body) return;
             Parts.Clear();
-            foreach (Mesh mesh in Resources.LoadAll<Mesh>("Snowscape/Frostfolk"))
-                Parts[mesh.name] = mesh;
-            surface = Resources.Load<Material>("Snowscape/FrostfolkSurface");
-            if (surface && Parts.ContainsKey("Body0")) return true;
-            Debug.LogWarning("Frostfolk assets missing. Keeping the original snowman.");
-            return false;
+            foreach (var mesh in Resources.LoadAll<Mesh>(ModelPath)) Parts[mesh.name] = mesh;
+            var bindings = Resources.Load<TextAsset>(ModelPath);
+            boneNames = bindings ? bindings.text.Split('\n') : null;
+            snow = Resources.Load<Material>("Snowscape/FrostfolkSurface");
+            costume = Resources.Load<Material>("Snowscape/StormSurface");
         }
 
         public static void ApplySnowball(GameObject projectile)
         {
             if (!projectile || !projectile.TryGetComponent(out MeshFilter filter) ||
-                !projectile.TryGetComponent(out MeshRenderer renderer) ||
-                !LoadParts() || !Parts.TryGetValue("Snowball", out var ball)) return;
+                !projectile.TryGetComponent(out MeshRenderer renderer)) return;
+            LoadParts();
+            if (!snow || !Parts.TryGetValue("Snowball", out var ball)) return;
             filter.sharedMesh = ball;
-            renderer.sharedMaterial = surface;
+            renderer.sharedMaterial = snow;
         }
 
         public static void Apply(GameObject actor)
         {
             if (!actor || actor.transform.Find(ModelName)) return;
-            Transform group = actor.transform.Find("group1");
-            if (!group || !LoadParts()) return;
+            var group = actor.transform.Find("group1");
+            if (!group || !actor.transform.Find("joint17")) return;
+            LoadParts();
+            if (!costume || boneNames == null || Parts.Count != 10) return;
 
-            var bones = new Transform[Joints.Length];
-            foreach (var child in actor.GetComponentsInChildren<Transform>(true))
-            {
-                int slot = System.Array.IndexOf(Joints, child.name);
-                if (slot >= 0) bones[slot] = child;
-            }
-            foreach (var bone in bones)
-                if (!bone) return;
+            // Several bind matrices can refer to the same transform. Keep every entry.
+            var nodes = new Dictionary<string,Transform>();
+            foreach (var child in actor.GetComponentsInChildren<Transform>(true)) nodes[child.name] = child;
+            var bones = new Transform[boneNames.Length];
+            for (int i = 0; i < bones.Length; i++)
+                if (!nodes.TryGetValue(boneNames[i], out bones[i])) return;
 
-            // The spawn manager has already rolled both accessories. Do not consume gameplay RNG.
-            int style = (actor.GetInstanceID() & int.MaxValue) % 3;
-            Color? hat = Dye(group.Find("Hat"), HatColors[style]);
-            Color? scarf = Dye(group.Find("Scarf"), ScarfColors[style]);
-            if (actor.scene.path == "Assets/Scenes/SnowmanGame/主菜单.unity")
+            bool menu = actor.scene.path == Menu;
+            var hat = group.Find("Hat");
+            var scarf = group.Find("Scarf");
+            var originals = actor.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            var root = new GameObject(ModelName) { layer = actor.layer };
+            root.transform.SetParent(actor.transform, false);
+            var lod = root.AddComponent<LODGroup>();
+            var levels = new LOD[3];
+            Color hatTint = Tint(hat);
+            Color scarfTint = Tint(scarf);
+            for (int i = 0; i < levels.Length; i++)
             {
-                style = 0;
-                hat = new Color(.18f, .36f, .47f);
-                scarf = new Color(.83f, .22f, .13f);
+                var skins = new List<Renderer>(3);
+                void Add(string name, Color dye)
+                {
+                    var part = new GameObject(name) { layer = actor.layer };
+                    part.transform.SetParent(root.transform, false);
+                    var skin = part.AddComponent<SkinnedMeshRenderer>();
+                    skin.sharedMesh = Parts[name];
+                    skin.bones = bones;
+                    skin.rootBone = actor.transform;
+                    skin.quality = SkinQuality.Bone4;
+                    skin.sharedMaterial = costume;
+                    // Include the throwing arc, loose hat and sideways fall.
+                    skin.localBounds = new Bounds(new Vector3(.034f,.04f,0), new Vector3(.245f,.23f,.18f));
+                    if (!menu && dye != Color.white)
+                    {
+                        var block = new MaterialPropertyBlock();
+                        block.SetColor("_BaseColor", dye);
+                        skin.SetPropertyBlock(block);
+                    }
+                    skins.Add(skin);
+                }
+                Add("Body"+i, Color.white);
+                if (menu || (hat && hat.gameObject.activeSelf)) Add("Hat"+i, hatTint);
+                if (menu || (scarf && scarf.gameObject.activeSelf)) Add("Scarf"+i, scarfTint);
+                levels[i] = new LOD(i == 0 ? .22f : i == 1 ? .10f : .002f, skins.ToArray());
             }
-            if (!Dress(actor.transform, bones, style, hat, scarf, 1)) return;
+            lod.SetLODs(levels);
+            lod.localReferencePoint = Vector3.up * .052f;
+            lod.size = .116f;
+            foreach (var old in originals)
+                if (old.transform.parent == group || (old.transform.parent == actor.transform &&
+                    old.name == "polySurface143")) old.enabled = false;
+
             var shadow = new GameObject("雪地投影") { layer = 2 };
             shadow.transform.SetParent(actor.transform, false);
             shadow.transform.localScale = Vector3.one * .034f;
             shadow.AddComponent<SnowmanShadow>();
-            foreach (var skin in actor.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                if (skin.transform.parent == group ||
-                    (skin.transform.parent == actor.transform && skin.name == "polySurface143"))
-                    skin.enabled = false;
         }
 
-        private static readonly Color[] HatColors = {
-            new Color(.54f,.18f,.13f), new Color(.15f,.29f,.37f), new Color(.23f,.37f,.29f)
-        };
-        private static readonly Color[] ScarfColors = {
-            new Color(.18f,.37f,.43f), new Color(.76f,.40f,.14f), new Color(.63f,.19f,.15f)
-        };
-
-        private static Color? Dye(Transform part, Color fallback)
+        // Keep the original navy felt, silver ribbon and checked wool readable through
+        // the spawn manager's per-enemy colour variations.
+        private static Color Tint(Transform accessory)
         {
-            if (!part || !part.gameObject.activeSelf) return null;
+            if (!accessory || !accessory.TryGetComponent(out Renderer renderer)) return Color.white;
             var block = new MaterialPropertyBlock();
-            if (part.TryGetComponent(out Renderer renderer)) renderer.GetPropertyBlock(block);
-            // Map the legacy scene's pure RGB primaries to dyed wool. Keep authored
-            // midtones untouched so future palettes still work from the inspector.
-            if (block.HasColor("_BaseColor")) return Wool(block.GetColor("_BaseColor"));
-            if (block.HasColor("_Color")) return Wool(block.GetColor("_Color"));
-            return fallback;
-        }
-
-        private static Color Wool(Color tint)
-        {
-            Color.RGBToHSV(tint, out float hue, out float saturation, out float value);
-            if (value < .06f) return new Color(.19f, .21f, .24f);
-            if (saturation < .8f || value < .88f) return tint;
-            if (hue < .07f || hue > .94f) return new Color(.78f, .21f, .14f);
-            if (hue < .21f) return new Color(.92f, .59f, .17f);
-            if (hue < .43f) return new Color(.21f, .47f, .32f);
-            if (hue < .59f) return new Color(.16f, .55f, .59f);
-            if (hue < .77f) return new Color(.21f, .38f, .59f);
-            return new Color(.59f, .24f, .37f);
-        }
-
-        private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
-        {
-            if (scene.path != "Assets/Scenes/SnowmanGame/1.unity" &&
-                scene.path != "Assets/Scenes/SnowmanGame/主菜单.unity") return;
-            if (!LoadParts()) return;
-            // The menu uses an animated scene instance with its legacy EnemyAI disabled.
-            foreach (var actor in Object.FindObjectsByType<EnemyAI>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-                if (actor.gameObject.scene == scene && !actor.GetComponent<AdvancedEnemyAI>()) Apply(actor.gameObject);
-            foreach (LODGroup old in Object.FindObjectsByType<LODGroup>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
-            {
-                if (old.gameObject.scene != scene || !old.transform.Find("SnowmanBase_LOD0") ||
-                    old.transform.Find(ModelName)) continue;
-                int style = old.name == "SnowmanSmall" ? 0 : old.name == "Snowman" ? 1 :
-                    old.name == "SnowmanLarge" ? 2 : -1;
-                if (style < 0 || !old.transform.Find(old.name + "_LOD0")) continue;
-                float height = old.localReferencePoint.y * 2;
-                if (!Dress(old.transform, null, style, HatColors[style], ScarfColors[style],
-                           height / .112f)) continue;
-                old.enabled = false;
-                foreach (LOD level in old.GetLODs())
-                    foreach (var r in level.renderers)
-                        if (r) r.enabled = false;
-            }
-        }
-
-        private static bool Dress(Transform parent, Transform[] bones, int style,
-                                  Color? hat, Color? scarf, float scale)
-        {
-            string cap = "Cap" + style + "_";
-            string wrap = "Wrap" + (style % 2) + "_";
-            var levels = new LOD[3];
-            for (int i = 0; i < levels.Length; i++)
-                if (!Parts.ContainsKey("Body" + i) || (hat.HasValue && !Parts.ContainsKey(cap + i)) ||
-                    (scarf.HasValue && !Parts.ContainsKey(wrap + i))) return false;
-
-            var root = new GameObject(ModelName) { layer = parent.gameObject.layer };
-            root.transform.SetParent(parent, false);
-            root.transform.localScale = Vector3.one * scale;
-            var group = root.AddComponent<LODGroup>();
-            for (int i = 0; i < levels.Length; i++)
-            {
-                var renderers = new List<Renderer>(3);
-                void AddPart(string key, Color? dye)
-                {
-                    var go = new GameObject(key) { layer = root.layer };
-                    go.transform.SetParent(root.transform, false);
-                    Renderer result;
-                    if (bones != null)
-                    {
-                        var skin = go.AddComponent<SkinnedMeshRenderer>();
-                        skin.sharedMesh = Parts[key];
-                        skin.bones = bones;
-                        skin.rootBone = parent;
-                        skin.quality = SkinQuality.Bone1;
-                        // Include the throwing arc and the fall, even at the edge of either eye.
-                        skin.localBounds = new Bounds(new Vector3(.034f, .04f, 0),
-                                                      new Vector3(.235f, .225f, .17f));
-                        result = skin;
-                    }
-                    else
-                    {
-                        go.AddComponent<MeshFilter>().sharedMesh = Parts[key];
-                        result = go.AddComponent<MeshRenderer>();
-                    }
-                    result.sharedMaterial = surface;
-                    if (dye.HasValue)
-                    {
-                        var block = new MaterialPropertyBlock();
-                        block.SetColor("_BaseColor", dye.Value);
-                        result.SetPropertyBlock(block);
-                    }
-                    renderers.Add(result);
-                }
-                AddPart("Body" + i, null);
-                if (hat.HasValue) AddPart(cap + i, hat);
-                if (scarf.HasValue) AddPart(wrap + i, scarf);
-                levels[i] = new LOD(i == 0 ? .24f : i == 1 ? .095f : .002f, renderers.ToArray());
-            }
-            group.SetLODs(levels);
-            group.localReferencePoint = new Vector3(0, .055f, 0);
-            group.size = .125f;
-            return true;
+            renderer.GetPropertyBlock(block);
+            Color dye = block.HasColor("_BaseColor") ? block.GetColor("_BaseColor") :
+                        block.HasColor("_Color") ? block.GetColor("_Color") : Color.white;
+            return Color.Lerp(Color.white, dye, .18f);
         }
     }
 }

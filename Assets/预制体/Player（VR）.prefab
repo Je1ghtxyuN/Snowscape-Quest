@@ -1313,7 +1313,7 @@ Skybox:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 3697705405439712146}
   m_Enabled: 1
-  m_CustomSkybox: {fileID: 2100000, guid: 0e51b3d2f16325549987d8d6070de3a1, type: 2}
+  m_CustomSkybox: {fileID: 2100000, guid: 429e1e4a419041ad960642d22f00620a, type: 2}
 --- !u!4 &3697705405546085138 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 7277802327528778794, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}

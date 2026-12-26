@@ -28,7 +28,11 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _Cliff:
-        m_Texture: {fileID: 2800000, guid: a0f10d5b49e016c4a94dc3c1fa7d8d38, type: 3}
+        m_Texture: {fileID: 2800000, guid: bb8f1e5d5fa435047a3e53475ef33689, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Strata:
+        m_Texture: {fileID: 2800000, guid: f1670ca30dff4294e8c53741028fe5e2, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _Drift:

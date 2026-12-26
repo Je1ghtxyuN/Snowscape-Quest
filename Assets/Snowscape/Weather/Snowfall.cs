@@ -34,7 +34,8 @@ public sealed class Snowfall : MonoBehaviour
 
     private void Start()
     {
-        DressLandscape();
+        Snowscape.Cabins.WinterCabins.Apply(gameObject.scene);
+        Snowscape.Landscape.AlpineRelief.Apply(gameObject.scene);
         var material = Resources.Load<Material>("SnowscapeSnow");
         if (!material || !material.shader.isSupported || !Camera.main)
         {
@@ -52,15 +53,15 @@ public sealed class Snowfall : MonoBehaviour
                 original.gameObject.SetActive(false);
             }
         }
-        density = QualitySettings.GetQualityLevel() <= 1 ? 0.6f : 1f;
+        density = QualitySettings.GetQualityLevel() <= 1 ? .76f : 1f;
         flakeMaterial = new Material(material) { name = "雪晶 · 近景" };
         flakeMaterial.SetFloat("_Far", 8f);
         dustMaterial = new Material(material) { name = "雪粉 · 散射" };
         dustMaterial.SetFloat("_Powder", 1f);
         dustMaterial.SetFloat("_Near", 0.25f);
         transform.position = viewer.position;
-        near = Layer("雪晶", flakeMaterial, 460, 11f, true);
-        far = Layer("远雪", material, 900, 39f, false);
+        near = Layer("雪晶", flakeMaterial, 580, 11f, true);
+        far = Layer("远雪", material, 1330, 34f, false);
         powder = Create("撞击雪粉", dustMaterial, 224);
         var main = powder.main;
         main.gravityModifier = 0.55f;
@@ -75,33 +76,6 @@ public sealed class Snowfall : MonoBehaviour
         SetWind();
         Warm(near);
         Warm(far);
-    }
-
-    private void DressLandscape()
-    {
-        var surface = Resources.Load<Material>("AlpineGround");
-        if (!surface || !surface.shader.isSupported) return;
-        // The imported meshes share a palette with the buildings. Only change
-        // these terrain renderers, preserving the source materials and colliders.
-        foreach (var piece in FindObjectsByType<MeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-        {
-            if (piece.gameObject.scene != gameObject.scene || !piece.enabled) continue;
-            string label = piece.name;
-            int suffix = label.IndexOf(" (", System.StringComparison.Ordinal);
-            if (suffix >= 0) label = label.Substring(0, suffix);
-            switch (label)
-            {
-                case "SnowyCliff":
-                case "SnowyHillFlat":
-                case "SnowyRock1":
-                case "IceFloeLow":
-                case "DistantBackgroundMountains":
-                case "CastleCliff":
-                case "BigCliff":
-                    piece.sharedMaterial = surface;
-                    break;
-            }
-        }
     }
 
     private ParticleSystem Create(string title, Material material, int capacity)
@@ -133,7 +107,7 @@ public sealed class Snowfall : MonoBehaviour
         ps.transform.localPosition = Vector3.up * (close ? 4f : 6f);
         var main = ps.main;
         main.startLifetime = close ? new ParticleSystem.MinMaxCurve(6f, 8f) : new ParticleSystem.MinMaxCurve(7f, 10f);
-        main.startSize = close ? new ParticleSystem.MinMaxCurve(0.027f, 0.066f) : new ParticleSystem.MinMaxCurve(0.05f, 0.115f);
+        main.startSize = close ? new ParticleSystem.MinMaxCurve(.032f, .074f) : new ParticleSystem.MinMaxCurve(.066f, .135f);
         main.startRotation = new ParticleSystem.MinMaxCurve(0f, 6.28f);
         main.startColor = new ParticleSystem.MinMaxGradient(new Color(0.74f, 0.86f, 1f, close ? 0.42f : 0.28f),
             new Color(1f, 0.99f, 0.93f, close ? 0.91f : 0.66f));
@@ -199,8 +173,8 @@ public sealed class Snowfall : MonoBehaviour
         bool sheltered = Physics.Raycast(viewer.position, Vector3.up, 6.5f, 1 | (1 << 6), QueryTriggerInteraction.Ignore);
         cover = Mathf.MoveTowards(cover, sheltered ? 1f : 0f, 0.4f);
         float scale = density * Mathf.Lerp(0.62f, 1f, gust);
-        Drift(near, x, z, scale * 62f * (1f - cover));
-        Drift(far, x * 1.45f, z, scale * 105f * (1f - cover * 0.8f));
+        Drift(near, x, z, scale * 78f * (1f - cover));
+        Drift(far, x * 1.45f, z, scale * 154f * (1f - cover * 0.8f));
     }
 
     private static void Drift(ParticleSystem ps, float x, float z, float rate)

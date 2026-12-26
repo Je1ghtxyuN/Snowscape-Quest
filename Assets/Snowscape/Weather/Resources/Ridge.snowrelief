@@ -1,0 +1,12 @@
+# FBX relative to Shared FBX Meshes | midpoint passes | maximum relief scale (local metres)
+Rocks/SnowyRock1|3|0.18
+Rocks/IceFloeLow|2|0.09
+Rocks/IceBerg|2|0.39
+Terrain/SnowyCliff|3|0.52
+Terrain/SnowyHillFlat|2|0.12
+Terrain/BigCliff|1|0.72
+Terrain/CastleCliff|0|0.27
+Terrain/DistantBackgroundMountains|1|5.8
+Terrain/GlacierWall|1|0.56
+Items and Decoration/SnowyOldStoneWall|2|0.064
+Items and Decoration/Street|1|0.024
