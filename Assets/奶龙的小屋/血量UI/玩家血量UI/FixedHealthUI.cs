@@ -1,34 +1,38 @@
 using UnityEngine;
 using UnityEngine.UI;
 
-/// <summary>战斗 HUD 已合并生命值。保留独立血条用于未配置 GameInfoUI 的场景。</summary>
 public class FixedHealthUI : MonoBehaviour
 {
+    [Header("UI Components")]
     [SerializeField] private Image healthFillImage;
     [SerializeField] private Image healthBackground;
-    [SerializeField] private Color fullHealthColor = new Color32(91, 226, 202, 255);
-    [SerializeField] private Color lowHealthColor = new Color32(255, 133, 111, 255);
+
+    [Header("Color Settings")]
+    [SerializeField] private Color fullHealthColor = Color.red;
+    [SerializeField] private Color lowHealthColor = Color.blue;
     [SerializeField] private float criticalThreshold = .2f;
+
     private Health healthSystem;
+    private Canvas healthCanvas;
 
     public void Initialize(Health health)
     {
-        if (healthSystem != null) healthSystem.OnHealthChanged -= UpdateHealthBar;
+        Unsubscribe();
         healthSystem = health;
         if (health == null) return;
-
-        var game = GameRoundManager.Instance;
-        var hud = game ? game.gameInfoUI : null;
-        if (hud && hud.isActiveAndEnabled && hud.GetComponent<PlayerHealth>())
-        {
-            gameObject.SetActive(false);
-            return;
-        }
-
+        healthCanvas = GetComponent<Canvas>();
         if (healthBackground) healthBackground.raycastTarget = false;
         if (healthFillImage) healthFillImage.raycastTarget = false;
         healthSystem.OnHealthChanged += UpdateHealthBar;
+        healthSystem.OnDeath += HandleDeath;
         UpdateHealthBar();
+    }
+
+    private void LateUpdate()
+    {
+        // 只让出弹窗显示空间，血量事件和脚本本身保持启用。
+        if (healthCanvas && healthCanvas.enabled == SnowMenu.BlocksGameplay)
+            healthCanvas.enabled = !SnowMenu.BlocksGameplay;
     }
 
     private void UpdateHealthBar()
@@ -39,8 +43,19 @@ public class FixedHealthUI : MonoBehaviour
         healthFillImage.color = amount <= criticalThreshold ? lowHealthColor : Color.Lerp(lowHealthColor, fullHealthColor, amount);
     }
 
-    private void OnDestroy()
+    private void HandleDeath()
     {
-        if (healthSystem != null) healthSystem.OnHealthChanged -= UpdateHealthBar;
+        if (!healthFillImage) return;
+        healthFillImage.fillAmount = 0f;
+        healthFillImage.color = Color.gray;
     }
+
+    private void Unsubscribe()
+    {
+        if (healthSystem == null) return;
+        healthSystem.OnHealthChanged -= UpdateHealthBar;
+        healthSystem.OnDeath -= HandleDeath;
+    }
+
+    private void OnDestroy() => Unsubscribe();
 }

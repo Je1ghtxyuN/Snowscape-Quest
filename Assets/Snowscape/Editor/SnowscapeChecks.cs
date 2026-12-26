@@ -22,8 +22,8 @@ public static class SnowscapeChecks
     private static int expectedKills;
     private static float shotStarted;
     private static PlayerHealth shotTarget;
-    private static HealthUI telegraph;
-    private static bool warned;
+    private static AdvancedEnemyAI attacker;
+    private static bool warned, checkingRays, exploring;
 
     static SnowscapeChecks()
     {
@@ -188,17 +188,32 @@ public static class SnowscapeChecks
             case 0:
                 if (frame < 5 || !GameSettings.Instance) return;
                 var menu = Object.FindObjectOfType<MainMenuController>(true);
-                Require(menu && SnowMenu.Get().Page == SnowMenu.Screen.Home, "Home menu did not start.");
-                Require(GameObject.Find("baofengxueren/Frostfolk/Body0"), "Menu snowman did not bind.");
-                CheckLandscape();
-                Capture("home");
-                menu.ShowDifficultyPanel();
+                if (!checkingRays)
+                {
+                    if (!SnowMenu.Get().Ready) return;
+                    Require(menu && SnowMenu.Get().Page == SnowMenu.Screen.Home, "Home menu did not start.");
+                    Require(SnowMenu.Get().GetComponentsInChildren<TMPro.TMP_Text>().Select(t => t.text)
+                        .SequenceEqual(new[] { "雪 境 奇 遇", "开始冒险", "退出游戏" }), "Unexpected home menu text.");
+                    Require(GameObject.Find("baofengxueren/Frostfolk/Body0"), "Menu snowman did not bind.");
+                    var clips = Resources.Load<SnowMenuSounds>("SnowMenuSounds");
+                    Require(clips && clips.hover && clips.click, "Missing XR button sounds.");
+                    CheckLandscape();
+                    Capture("home");
+                    checkingRays = true;
+                }
+                if (!SnowscapeRayChecks.Tick()) return;
                 Require(SnowMenu.Get().Page == SnowMenu.Screen.Difficulty, "Difficulty menu did not open.");
+                var anchor = Camera.main.transform.InverseTransformPoint(SnowMenu.Get().transform.position);
+                Require(anchor.z > 0f && Mathf.Abs(anchor.y / anchor.z) < .2f, "Panel drifted outside the eye line.");
+                Require(SnowMenu.Get().GetComponentsInChildren<TMPro.TMP_Text>().Select(t => t.text)
+                    .SequenceEqual(new[] { "选择难度", "简单", "普通", "困难", "无尽挑战", "返回" }),
+                    "Expected difficulty title, four modes and a back button.");
+                Capture("difficulty");
                 menu.SelectDifficultyAndStart((int)DifficultyLevel.Normal);
                 Advance();
                 break;
             case 1:
-                if (!game || SceneManager.GetActiveScene().path != Game || !game.IsWaiting) return;
+                if (!game || SceneManager.GetActiveScene().path != Game || !game.IsWaiting || !SnowMenu.Get().Ready) return;
                 Require(game.spawner && game.upgradeUI && game.gameInfoUI && PlayerUpgradeHandler.Instance,
                     "Missing scene references");
                 Require(game.Difficulty == DifficultyLevel.Normal && SnowMenu.Get().Page == SnowMenu.Screen.Guide,
@@ -220,8 +235,10 @@ public static class SnowscapeChecks
                 break;
             case 2:
                 Require(game && !game.SpawnFailed, "No valid spawn points in the live scene.");
+                if (SnowMenu.Get().Page == SnowMenu.Screen.None && SnowMenu.BlocksGameplay) return;
                 if (game.IsChoosingUpgrade)
                 {
+                    if (!SnowMenu.Get().Ready) return;
                     Require(game.Choices.Count == 3 && Time.timeScale == 0f, "Choices or pause failed.");
                     if (!rerolled)
                     {
@@ -232,21 +249,28 @@ public static class SnowscapeChecks
                         game.upgradeUI.ShowUpgradePanel();
                         return;
                     }
-                    Require(game.TryChooseUpgrade(0) && !game.TryChooseUpgrade(0) && Time.timeScale > 0f,
-                        "Upgrade did not resume combat exactly once.");
+                    Require(game.TryChooseUpgrade(0) && !game.TryChooseUpgrade(0) && game.IsFighting &&
+                        Time.timeScale == 0f && SnowMenu.BlocksGameplay, "Upgrade exit did not lock input until fade-out.");
                     return;
                 }
                 if (game.HasEnded)
                 {
                     Require(game.isGameComplete && game.TotalKills == expectedKills, "Victory or score incorrect.");
-                    Require(SnowMenu.Get().Page == SnowMenu.Screen.Result && Time.timeScale == 0f, "No victory menu.");
-                    Capture("victory");
-                    SnowMenu.Get().Close();
+                    if (!exploring)
+                    {
+                        if (!SnowMenu.Get().Ready) return;
+                        Require(SnowMenu.Get().Page == SnowMenu.Screen.Result && Time.timeScale == 0f, "No victory menu.");
+                        Capture("victory");
+                        SnowMenu.Get().Close();
+                        exploring = true;
+                        return;
+                    }
                     Require(Time.timeScale > 0f, "Free exploration stayed paused.");
                     SnowMenu.Get().Load("1");
                     Advance();
                     return;
                 }
+                Require(Time.timeScale > 0f, "Combat stayed paused after menu exit.");
                 var enemy = game.spawner.GetNearestEnemy(Camera.main.transform.position);
                 if (!enemy) return;
                 var rig = enemy.Find("Frostfolk");
@@ -274,25 +298,26 @@ public static class SnowscapeChecks
                     Debug.Log($"[Snowscape] enemy at {enemy.position}, camera at {Camera.main.transform.position}");
                     Capture("snowman", enemy);
                     shotTarget = Object.FindObjectOfType<PlayerHealth>();
-                    telegraph = enemy.GetComponentInChildren<HealthUI>();
-                    Require(shotTarget && telegraph, "Missing player or enemy health UI.");
+                    attacker = enemy.GetComponent<AdvancedEnemyAI>();
+                    Require(shotTarget && attacker && Object.FindObjectOfType<FixedHealthUI>() && Object.FindObjectOfType<HealthUI>(),
+                        "Missing player, enemy or original health bars.");
                     PlaceAttacker(enemy);
                     shotStarted = Time.time;
                     return;
                 }
                 if (game.TotalKills == 0)
                 {
-                    if (!warned && telegraph && telegraph.transform.Find("Windup"))
+                    if (!warned && attacker && attacker.IsCharging)
                     {
                         warned = true;
-                        Debug.Log("[Snowscape] attack telegraphed");
+                        Debug.Log("[Snowscape] AI wind-up started");
                     }
                     if (shotTarget.CurrentHealth == shotTarget.MaxHealth)
                     {
                         Require(Time.time - shotStarted < 10f, $"No projectile hit. Warning = {warned}, attacker = {enemy.position}");
                         return;
                     }
-                    Require(warned, "Enemy hit without warning.");
+                    Require(warned, "Enemy hit without winding up.");
                     Debug.Log($"[Snowscape] PASS enemy aim and projectile impact, remaining HP {shotTarget.CurrentHealth}");
                     TestGrip(Object.FindObjectOfType<SnowballThrower>(true));
                 }
@@ -424,7 +449,7 @@ public static class SnowscapeChecks
                 eye.transform.LookAt(center);
                 eye.cullingMask &= ~(1 << 5);
             }
-            eye.fieldOfView = 55f;
+            eye.fieldOfView = label == "hud" ? 78f : 55f;
             eye.targetTexture = rt;
             Canvas.ForceUpdateCanvases();
             eye.Render();
@@ -447,6 +472,7 @@ public static class SnowscapeChecks
 
     private static void Finish(int code)
     {
+        SnowscapeRayChecks.Reset();
         SessionState.EraseBool(Active);
         EditorApplication.update -= Tick;
         Application.logMessageReceived -= RecordError;

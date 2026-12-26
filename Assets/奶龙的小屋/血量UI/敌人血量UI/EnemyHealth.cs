@@ -16,7 +16,7 @@ public abstract class SnowmanHealth : MonoBehaviour
     [SerializeField, Range(0f, 1f)] private float crystalDropChance = 0.7f;
 
     private Health health;
-    private HealthUI bar;
+    private GameObject healthBarInstance;
     private AdvancedEnemyAI ai;
     private bool dead;
 
@@ -30,15 +30,9 @@ public abstract class SnowmanHealth : MonoBehaviour
     protected void Start()
     {
         if (!healthBarPrefab || dead) return;
-        var instance = Instantiate(healthBarPrefab, transform.position, Quaternion.identity);
-        // 保留世界缩放，随敌人禁用或销毁，清场无需扫描所有血条。
-        instance.transform.SetParent(transform, true);
-        if (instance.TryGetComponent(out bar)) bar.Initialize(transform, health);
-    }
-
-    internal void Warn(float progress)
-    {
-        if (bar) bar.SetWarning(progress);
+        // 使用独立的世界空间血条，避免雪人的骨骼动画和缩放影响原始尺寸。
+        healthBarInstance = Instantiate(healthBarPrefab, transform.position + Vector3.up * 2f, Quaternion.identity);
+        if (healthBarInstance.TryGetComponent(out HealthUI bar)) bar.Initialize(transform, health);
     }
 
     public void TakeDamage(float amount)
@@ -101,5 +95,6 @@ public abstract class SnowmanHealth : MonoBehaviour
     protected void OnDestroy()
     {
         if (health != null) health.OnDeath -= Die;
+        if (healthBarInstance) Destroy(healthBarInstance);
     }
 }

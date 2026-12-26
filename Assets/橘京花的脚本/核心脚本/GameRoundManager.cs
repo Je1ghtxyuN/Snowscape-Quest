@@ -113,15 +113,13 @@ public class GameRoundManager : MonoBehaviour
             int start = settings ? settings.endlessBaseEnemyCount : 4;
             float growth = settings ? settings.endlessGrowthFactor : 2f;
             enemiesAlive = Mathf.Clamp(Mathf.FloorToInt(start + currentRoundIndex * Mathf.Max(0f, growth)), 1, 60);
-            roundTitle = $"无尽 | 第 {currentRoundIndex + 1} 波";
+            roundTitle = $"wave {currentRoundIndex + 1} (endless)";
         }
         else
         {
             var data = rounds[currentRoundIndex];
             enemiesAlive = Mathf.Max(1, data.enemyCount);
-            roundTitle = $"第 {currentRoundIndex + 1} / {rounds.Count} 波";
-            if (!string.IsNullOrWhiteSpace(data.roundName) && !int.TryParse(data.roundName, out _))
-                roundTitle += " | " + (data.roundName == "Tutorial" ? "初雪" : data.roundName);
+            roundTitle = data.roundName;
         }
         if (gameInfoUI) gameInfoUI.UpdateInfo(roundTitle, enemiesAlive);
         // 必须先进入战斗状态，生成器可以在本次调用内报告配置或落点失败。
@@ -210,7 +208,7 @@ public class GameRoundManager : MonoBehaviour
         choices.Clear();
         if (startWall) startWall.SetActive(false);
         ClearCombat();
-        if (gameInfoUI) gameInfoUI.UpdateInfo(victory ? "城门已解锁" : "本局结束", enemiesAlive);
+        if (victory && gameInfoUI) gameInfoUI.UpdateInfo("任务完成", 0);
         if (PetVoiceSystem.Instance)
         {
             PetVoiceSystem.Instance.StopQueue();

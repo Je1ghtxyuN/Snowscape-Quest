@@ -56,8 +56,6 @@ public class IceCrystalEffectSystem : MonoBehaviour
             var stats = PlayerUpgradeHandler.Instance;
             playerHealth.Heal(healAmount + (stats ? 5f * stats.MagnetLevel : 0f));
         }
-        if (game && game.IsFighting && game.gameInfoUI)
-            game.gameInfoUI.Notify($"冰晶 {crystalCount}   |   可重抽 {game.RerollsRemaining} 次");
 
         if (BurnRecoverySystem.Instance != null)
         {

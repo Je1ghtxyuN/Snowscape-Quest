@@ -28,7 +28,7 @@ public class XRUIToggle : MonoBehaviour
     {
         var game = GameRoundManager.Instance;
         if (game && (game.IsChoosingUpgrade || game.HasEnded && !game.isGameComplete)) return;
-        menu.Open(SnowMenu.Screen.Pause, "暂停冒险", "握住雪球，挥臂松手投出   /   解锁后按 B 切换剑", menu.Close, pauseGameWhenOpen);
+        menu.Open(SnowMenu.Screen.Pause, "暂停冒险", back: menu.Close, pause: pauseGameWhenOpen);
         menu.Button("继续游戏", 0, 7, 580, 112, menu.Close);
         menu.Button("重新开始", -237, -132, 442, 100, () =>
             menu.Confirm("重新开始？", () => menu.Load(SceneManager.GetActiveScene().name), ShowPause));

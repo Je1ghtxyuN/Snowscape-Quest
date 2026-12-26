@@ -11,14 +11,16 @@ using UnityEngine.XR.Interaction.Toolkit.Locomotion;
 using UnityEngine.XR.Interaction.Toolkit.Locomotion.Movement;
 using UnityEngine.XR.Interaction.Toolkit.Locomotion.Turning;
 using UnityEngine.XR.Interaction.Toolkit.UI;
+using UnityEngine.XR.Interaction.Toolkit.Samples.StarterAssets;
 
 /// <summary>每个场景共享一个世界空间菜单。只有最初暂停的一层可以恢复时钟。</summary>
 public sealed class SnowMenu : MonoBehaviour
 {
     public enum Screen { None, Home, Difficulty, Guide, Pause, Upgrade, Result, Confirm }
     private static SnowMenu instance;
-    public static bool BlocksGameplay => instance && (instance.Page != Screen.None || Time.unscaledTime < instance.readyAt);
-    internal static bool CanInteract => instance && instance.Page != Screen.None && Time.unscaledTime >= instance.readyAt;
+    public static bool BlocksGameplay => instance && (instance.Page != Screen.None || instance.outgoing);
+    public bool Ready => Page != Screen.None && !loading && entry && entry.blocksRaycasts && Time.unscaledTime >= readyAt;
+    internal static bool CanPress => instance && instance.Ready && !instance.HoldingButton();
     internal static Screen Current => instance ? instance.Page : Screen.None;
     public Screen Page { get; private set; }
     internal Transform Content => board.transform;
@@ -26,12 +28,16 @@ public sealed class SnowMenu : MonoBehaviour
     internal Action PauseRequested { get; set; }
     internal InputAction PauseAction { get; set; }
 
-    public static readonly Color Ink = new Color32(11, 33, 58, 255);
-    public static readonly Color Ice = new Color32(180, 232, 242, 255);
-    public static readonly Color Gold = new Color32(255, 216, 137, 255);
-    private static readonly Color Rest = new Color32(24, 61, 87, 255);
-    private static readonly Color Selected = new Color32(31, 98, 126, 255);
-    private static readonly Color Edge = new Color32(76, 134, 160, 255);
+    public static readonly Color Ice = new Color32(196, 230, 246, 255);
+    private const float EnterDuration = .25f;
+    private const float ExitDuration = .125f;
+    private CanvasGroup entry, outgoing;
+    private float openedAt, retiredAt, retiredAlpha;
+    private bool switching;
+    private LazyFollow follow;
+    private AudioSource sounds;
+    private SnowMenuSounds clips;
+    private readonly List<ControllerInputActionManager> teleportHands = new List<ControllerInputActionManager>();
     private readonly List<SnowPlate> buttons = new List<SnowPlate>();
     private readonly List<LocomotionProvider> suspended = new List<LocomotionProvider>();
     private TMP_FontAsset font, runtimeFont;
@@ -39,7 +45,7 @@ public sealed class SnowMenu : MonoBehaviour
     private SnowPlate board;
     private int focus;
     private float readyAt;
-    private bool paused, loading, stickHeld;
+    private bool paused, loading, stickHeld, adjustingHeight;
     private float originalScale, offScreenTime;
     private InputAction stick, submit, cancel;
 
@@ -63,6 +69,21 @@ public sealed class SnowMenu : MonoBehaviour
     private void Awake()
     {
         canvas = CreateCanvas(gameObject, 100);
+        clips = Resources.Load<SnowMenuSounds>("SnowMenuSounds");
+        sounds = gameObject.AddComponent<AudioSource>();
+        sounds.playOnAwake = false;
+        sounds.ignoreListenerPause = true;
+        // 与原 XR 模板相同的 LazyFollow。面板锚定在世界坐标，仅调整朝向。
+        follow = gameObject.AddComponent<LazyFollow>();
+        follow.enabled = false;
+        follow.positionFollowMode = LazyFollow.PositionFollowMode.None;
+        follow.rotationFollowMode = LazyFollow.RotationFollowMode.LookAtWithWorldUp;
+        follow.targetOffset = Vector3.zero;
+        follow.movementSpeed = 6f;
+        follow.movementSpeedVariancePercentage = .25f;
+        follow.minAngleAllowed = .1f;
+        follow.maxAngleAllowed = 5f;
+        follow.timeUntilThresholdReachesMaxAngle = 3f;
         var events = EventSystem.current;
         if (!events) events = FindObjectOfType<EventSystem>();
         if (!events) events = new GameObject("EventSystem").AddComponent<EventSystem>();
@@ -124,13 +145,22 @@ public sealed class SnowMenu : MonoBehaviour
         return label;
     }
 
-    public void Open(Screen page, string title, string caption, Action back = null, bool pause = false)
+    public void Open(Screen page, string title, string caption = null, Action back = null, bool pause = false,
+        float height = 500f, float width = 1040f)
     {
         bool place = Page == Screen.None;
         // 单按钮教程保留移动练习。多选菜单暂借摇杆，不改变头部和手柄追踪。
         if (page != Screen.Guide && (place || Page == Screen.Guide) && Camera.main)
         {
-            foreach (var provider in Camera.main.transform.root.GetComponentsInChildren<LocomotionProvider>())
+            var rig = Camera.main.transform.root;
+            // 禁用传送模式切换，避免右摇杆上推时 NearFarInteractor 被替换成传送射线。
+            foreach (var hand in rig.GetComponentsInChildren<ControllerInputActionManager>())
+            {
+                if (!hand.enabled || hand.smoothMotionEnabled) continue;
+                teleportHands.Add(hand);
+                hand.smoothMotionEnabled = true;
+            }
+            foreach (var provider in rig.GetComponentsInChildren<LocomotionProvider>())
             {
                 if (!provider.enabled || !(provider is ContinuousMoveProvider || provider is SnapTurnProvider ||
                     provider is ContinuousTurnProvider)) continue;
@@ -138,7 +168,7 @@ public sealed class SnowMenu : MonoBehaviour
                 provider.enabled = false;
             }
         }
-        ClearBoard();
+        RetireBoard();
         Page = page;
         Back = back;
         if (pause && !paused)
@@ -147,15 +177,19 @@ public sealed class SnowMenu : MonoBehaviour
             originalScale = Time.timeScale;
             Time.timeScale = 0f;
         }
-        board = Element<SnowPlate>(transform, title, 0, 0, 1120, 640);
-        board.landscape = true;
-        board.color = Ink;
-        board.edge = Ice;
-        Label(board.transform, title, 0, 237, 650, 108, page == Screen.Home ? 78 : 61, Color.white);
-        Label(board.transform, caption, 0, 127, 1020, 60, 36, Ice);
-        Label(board.transform, "射线指向并扣扳机    /    左摇杆选择，按 A 确认", 0, -266, 1050, 46, 29, Ice);
+        board = Element<SnowPlate>(transform, title, 0, 0, width, height);
+        entry = board.gameObject.AddComponent<CanvasGroup>();
+        entry.alpha = 0f;
+        entry.blocksRaycasts = false;
+        board.raycastTarget = true;
+        switching = outgoing;
+        openedAt = Time.unscaledTime;
+        float titleY = height * .5f - 83;
+        Label(board.transform, title, 0, titleY, 650, 108, page == Screen.Home ? 78 : 61, Color.white);
+        if (!string.IsNullOrWhiteSpace(caption))
+            Label(board.transform, caption, 0, titleY - 96, 1020, 60, 36, Ice);
         if (place) Recenter();
-        readyAt = Time.unscaledTime + .34f;
+        readyAt = openedAt + EnterDuration;
         stickHeld = true;
     }
 
@@ -164,13 +198,12 @@ public sealed class SnowMenu : MonoBehaviour
         int index = buttons.Count;
         var item = Element<SnowPlate>(board.transform, title, x, y, width, height);
         item.raycastTarget = true;
-        item.edge = index == 0 ? Gold : Edge;
-        item.color = index == 0 ? Selected : Rest;
-        item.hover = () => Focus(index);
+        item.hover = () => { if (CanPress && item.raycastTarget) Focus(index); };
         item.activate = () =>
         {
-            if (!CanInteract || loading) return;
-            readyAt = Time.unscaledTime + .28f;
+            if (!CanPress || !item.raycastTarget) return;
+            readyAt = Time.unscaledTime + ExitDuration;
+            if (clips && clips.click) sounds.PlayOneShot(clips.click, .48f);
             onClick();
         };
         if (!string.IsNullOrEmpty(title)) Label(item.transform, title, 0, 0, width - 24, height - 8, size, Color.white);
@@ -179,16 +212,20 @@ public sealed class SnowMenu : MonoBehaviour
     }
 
     public TextMeshProUGUI Note(string text, float y, float size = 36) =>
-        Label(board.transform, text, 0, y, 1040, 76, size, Gold);
+        Label(board.transform, text, 0, y, 1040, 76, size, Ice);
 
     private void Focus(int index)
     {
         if (focus == index || index >= buttons.Count) return;
-        buttons[focus].edge = Edge;
-        buttons[focus].color = Rest;
         focus = index;
-        buttons[focus].edge = Gold;
-        buttons[focus].color = Selected;
+        if (clips && clips.hover) sounds.PlayOneShot(clips.hover, .28f);
+    }
+
+    private bool HoldingButton()
+    {
+        foreach (var button in buttons)
+            if (button.Held) return true;
+        return false;
     }
 
     private void MoveFocus(Vector2 direction)
@@ -211,7 +248,7 @@ public sealed class SnowMenu : MonoBehaviour
 
     private void Update()
     {
-        if (loading || Time.unscaledTime < readyAt) return;
+        if (loading || (Page == Screen.None ? outgoing != null : !Ready || HoldingButton())) return;
         if (cancel.WasPressedThisFrame() || (PauseAction != null && PauseAction.WasPressedThisFrame()))
         {
             if (Page == Screen.None || Page == Screen.Guide) PauseRequested?.Invoke();
@@ -244,11 +281,27 @@ public sealed class SnowMenu : MonoBehaviour
     // 在首次定位、玩家离开舒适区域或长时间转身时重新放置，避免菜单紧追头部。
     private void LateUpdate()
     {
+        UpdateTransition();
         if (Page == Screen.None) return;
+        bool held = HoldingButton();
+        for (int i = 0; i < buttons.Count; i++)
+            buttons[i].Animate(i == focus, Time.unscaledDeltaTime);
+        follow.rotationFollowMode = held ? LazyFollow.RotationFollowMode.None : LazyFollow.RotationFollowMode.LookAtWithWorldUp;
+        if (held) return;
         if (!canvas.worldCamera) { Recenter(); return; }
         Transform head = canvas.worldCamera.transform;
         var delta = transform.position - head.position;
-        if (delta.sqrMagnitude < .64f || delta.sqrMagnitude > 10f || Mathf.Abs(delta.y) > .68f ||
+        // XR 初次定位和坐站切换会修正相机高度。小幅头动不跟随，按压期间不移动。
+        float distance = Vector3.ProjectOnPlane(delta, Vector3.up).magnitude;
+        float heightError = delta.y + distance * .08f;
+        if (Mathf.Abs(heightError) > .18f) adjustingHeight = true;
+        if (adjustingHeight)
+        {
+            float t = 1f - Mathf.Exp(-13f * Time.unscaledDeltaTime);
+            transform.position -= Vector3.up * (heightError * t);
+            adjustingHeight = Mathf.Abs(heightError) > .005f;
+        }
+        if (delta.sqrMagnitude < .64f || delta.sqrMagnitude > 10f ||
             Vector3.Angle(head.forward, delta) > 62f)
         {
             offScreenTime += Time.unscaledDeltaTime;
@@ -286,16 +339,22 @@ public sealed class SnowMenu : MonoBehaviour
             if (distance > 1.1f) break;
         }
         distance = Mathf.Clamp(distance, 1f, 2f);
+        follow.enabled = false;
         transform.SetPositionAndRotation(head.position + distance * (best - Vector3.up * .08f), Quaternion.LookRotation(best));
         transform.localScale = Vector3.one * (.00083f * distance);
+        follow.target = head;
+        follow.enabled = true;
+        adjustingHeight = false;
         offScreenTime = 0f;
     }
 
     public void Confirm(string question, Action accept, Action returnTo)
     {
-        Open(Screen.Confirm, question, paused ? "本局进度将不会保留" : "确认后将关闭游戏", returnTo);
-        Button("取消", -218, -42, 392, 122, returnTo);
-        Button("确定", 218, -42, 392, 122, accept);
+        Open(Screen.Confirm, question, paused ? "本局进度将不会保留" : null, returnTo,
+            height: paused ? 438 : 350);
+        float y = paused ? -90 : -48;
+        Button("取消", -218, y, 392, 122, returnTo);
+        Button("确定", 218, y, 392, 122, accept);
     }
 
     public void Load(string scene)
@@ -312,23 +371,60 @@ public sealed class SnowMenu : MonoBehaviour
         SceneManager.LoadScene(scene);
     }
 
-    private void ClearBoard()
+    private void RetireBoard()
     {
-        if (board)
+        if (entry)
         {
-            board.gameObject.SetActive(false);
-            Destroy(board.gameObject);
+            if (outgoing) Destroy(outgoing.gameObject);
+            entry.blocksRaycasts = false;
+            board.raycastTarget = false;
+            foreach (var button in buttons) button.raycastTarget = false;
+            outgoing = entry;
+            retiredAlpha = entry.alpha;
+            retiredAt = Time.unscaledTime;
+            board = null;
+            entry = null;
         }
         focus = 0;
         buttons.Clear();
         Back = null;
     }
 
+    private void UpdateTransition()
+    {
+        // 旧页从第一帧起不再参与射线检测。暂停时也要完整执行淡入、淡出和输入恢复。
+        float now = Time.unscaledTime;
+        if (outgoing)
+        {
+            float t = Mathf.SmoothStep(0f, 1f, (now - retiredAt) / ExitDuration);
+            outgoing.alpha = retiredAlpha * (1f - t);
+            outgoing.transform.localScale = Vector3.one * (1f - .03f * t);
+            if (t >= 1f)
+            {
+                outgoing.gameObject.SetActive(false);
+                Destroy(outgoing.gameObject);
+                outgoing = null;
+                if (Page == Screen.None) Resume();
+            }
+        }
+        if (!entry || entry.blocksRaycasts) return;
+        float delay = switching ? .085f : 0f;
+        float progress = Mathf.SmoothStep(0f, 1f, (now - openedAt - delay) / (EnterDuration - delay));
+        entry.alpha = progress;
+        entry.transform.localScale = Vector3.one * Mathf.Lerp(.955f, 1f, progress);
+        if (progress >= 1f) entry.blocksRaycasts = true;
+    }
+
     public void Close()
     {
-        ClearBoard();
+        if (Page == Screen.None) return;
+        RetireBoard();
         Page = Screen.None;
-        readyAt = Time.unscaledTime + .28f;
+        follow.enabled = false;
+    }
+
+    private void Resume()
+    {
         RestoreLocomotion();
         if (paused) Time.timeScale = originalScale;
         paused = false;
@@ -336,6 +432,9 @@ public sealed class SnowMenu : MonoBehaviour
 
     private void RestoreLocomotion()
     {
+        foreach (var hand in teleportHands)
+            if (hand) hand.smoothMotionEnabled = false;
+        teleportHands.Clear();
         foreach (var provider in suspended)
             if (provider) provider.enabled = true;
         suspended.Clear();

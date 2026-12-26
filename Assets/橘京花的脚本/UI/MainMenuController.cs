@@ -26,25 +26,23 @@ public class MainMenuController : MonoBehaviour
 
     public void ShowMainPanel()
     {
-        menu.Open(SnowMenu.Screen.Home, "雪 境 奇 遇", "穿过雪原，击退雪人，开启城门", ExitGame);
+        menu.Open(SnowMenu.Screen.Home, "雪 境 奇 遇", back: ExitGame, width: 826);
         menu.Button("开始冒险", 0, 2, 568, 118, ShowDifficultyPanel, 49);
         menu.Button("退出游戏", 0, -142, 568, 102, ExitGame, 39);
     }
 
     public void ShowDifficultyPanel()
     {
-        menu.Open(SnowMenu.Screen.Difficulty, "选择难度", "每波结束后，选择一项强化迎接下一波", ShowMainPanel);
-        var settings = GameSettings.Instance;
-        AddMode(0, "简单", -238, 33, settings ? settings.easyRounds?.Count : null);
-        AddMode(1, "普通", 238, 33, settings ? settings.normalRounds?.Count : null);
-        AddMode(2, "困难", -238, -75, settings ? settings.hardRounds?.Count : null);
-        AddMode(3, "无尽挑战", 238, -75, null);
+        menu.Open(SnowMenu.Screen.Difficulty, "选择难度", back: ShowMainPanel, height: 552);
+        AddMode(0, "简单", -238, 33);
+        AddMode(1, "普通", 238, 33);
+        AddMode(2, "困难", -238, -75);
+        AddMode(3, "无尽挑战", 238, -75);
         menu.Button("返回", 0, -187, 310, 82, ShowMainPanel, 35);
     }
 
-    private void AddMode(int index, string name, float x, float y, int? rounds)
+    private void AddMode(int index, string name, float x, float y)
     {
-        if (rounds > 0) name += $"   |   {rounds} 波";
         menu.Button(name, x, y, 446, 92, () => SelectDifficultyAndStart(index), 39);
     }
 

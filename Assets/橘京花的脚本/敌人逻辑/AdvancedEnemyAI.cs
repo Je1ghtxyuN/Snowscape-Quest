@@ -45,16 +45,16 @@ public class AdvancedEnemyAI : MonoBehaviour
     public string dieAnimParam = "die";
 
     public bool isDead;
+    public bool IsCharging => charging;
     private AdvancedSnowmanManager owner;
     private AdvancedGameAreaManager areas;
     private Transform player;
     private Rigidbody body;
     private Collider shell, playerBody;
-    private SnowmanHealth health;
     private int worldMask;
     private float pressure = 0.4f;
     private Vector3 home, waypoint, lastSeen, aim, samplePosition;
-    private float nextScan, lastVisible, waitUntil, nextShot, releaseAt, windup;
+    private float nextScan, lastVisible, waitUntil, nextShot, releaseAt;
     private float checkAt, sidestepUntil, nextTurn, side;
     private bool chasing, visible, charging, walking, waiting, swingStarted;
     private float nextRecovery;
@@ -72,7 +72,6 @@ public class AdvancedEnemyAI : MonoBehaviour
         Snowscape.Models.SnowmanRig.Apply(gameObject);
         body = GetComponent<Rigidbody>();
         shell = GetComponent<Collider>();
-        health = GetComponent<SnowmanHealth>();
         if (!animator) animator = GetComponent<Animator>();
         if (!player)
         {
@@ -127,7 +126,6 @@ public class AdvancedEnemyAI : MonoBehaviour
                 animator.Play(attackAnimParam, 0, 0f);
                 swingStarted = true;
             }
-            if (health) health.Warn(1f - (releaseAt - Time.time) / windup);
             if (Time.time >= releaseAt)
             {
                 CancelThrow();
@@ -197,12 +195,10 @@ public class AdvancedEnemyAI : MonoBehaviour
         {
             // 前摇开始即锁定落点。此后不再修正瞄准，横移即可闪避。
             aim = TargetCenter;
-            windup = Mathf.Lerp(1.12f, 0.8f, pressure);
-            releaseAt = Time.time + windup;
+            releaseAt = Time.time + Mathf.Lerp(1.12f, 0.8f, pressure);
             charging = true;
             swingStarted = false;
             Move(Vector3.zero);
-            if (health) health.Warn(0f);
             return;
         }
 
@@ -335,7 +331,6 @@ public class AdvancedEnemyAI : MonoBehaviour
 
     private void CancelThrow()
     {
-        if (charging && health) health.Warn(-1f);
         charging = false;
     }
 

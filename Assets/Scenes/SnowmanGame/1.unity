@@ -41950,8 +41950,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   bodyUIPrefab: {fileID: 969903911569380684, guid: d3611ff86f064754dbde7e93297074d4, type: 3}
-  uiPositionOffset: {x: -0.492, y: -0.474, z: 1.5}
-  uiScale: 0.00138
+  uiPositionOffset: {x: 0.7, y: -0.1, z: 1.5}
+  uiScale: 0.002
   targetCrystalCount: 10
   targetRendererName: Renderer_Body
   colorSmoothSpeed: 2

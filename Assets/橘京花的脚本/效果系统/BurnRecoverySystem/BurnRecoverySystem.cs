@@ -177,9 +177,6 @@ public class BurnRecoverySystem : MonoBehaviour
         uiInstance.transform.localScale = Vector3.one * uiScale;
 
         Transform fillTransform = FindDeepChild(uiInstance.transform, "Fill_Blue");
-        // The original prefab stores a second, screen-sized pixel offset on the image group.
-        if (fillTransform && fillTransform.parent != uiInstance.transform)
-            fillTransform.parent.localPosition = Vector3.zero;
         if (fillTransform != null) bodyFillImage = fillTransform.GetComponent<Image>();
         else
         {
