@@ -1,46 +1,42 @@
+ï»¿using System.Collections;
 using UnityEngine;
 using UnityEngine.SceneManagement;
-using System.Collections; // ÒıÈëĞ­³ÌÃüÃû¿Õ¼ä
 
 public class SceneSwitcher : MonoBehaviour
 {
-    [Header("ÉèÖÃ")]
-    [Tooltip("ÊäÈëÄãÒªÇĞ»»µ½µÄ³¡¾°Ãû×Ö")]
+    [Header("åœºæ™¯åˆ‡æ¢")]
+    [Tooltip("è¦è¿›å…¥çš„åœºæ™¯åç§°")]
     public string targetSceneName;
-
-    [Tooltip("Ö¸¶¨´¥·¢ÕßµÄTag")]
     public string playerTag = "Player";
 
-    // ·ÀÖ¹ÖØ¸´´¥·¢µÄËø
-    private bool isSwitching = false;
+    private bool isSwitching;
 
     private void OnTriggerEnter(Collider other)
     {
-        // 1. ¼ì²éÊÇ·ñÒÑ¾­ÔÚÇĞ»»ÖĞ£¬·ÀÖ¹¶à´Î´¥·¢
         if (isSwitching) return;
-
-        if (other.CompareTag(playerTag))
+        var round = GameRoundManager.Instance;
+        bool inGame = round && round.gameObject.scene == gameObject.scene;
+        if (inGame && (!round.isGameComplete || SnowMenu.BlocksGameplay)) return;
+        if (!other.CompareTag(playerTag))
         {
-            Debug.Log($"[SceneSwitcher] ¼ì²âµ½Íæ¼Ò£¬×¼±¸Ç°Íù: {targetSceneName}");
-
-            // 2. Ëø¶¨×´Ì¬
-            isSwitching = true;
-
-            // 3. Ê¹ÓÃĞ­³ÌÑÓ³ÙÒ»Ö¡ÇĞ»»
-            // ÕâÑù¿ÉÒÔÈÃÎïÀíÒıÇæÏÈ°ÑÕâÒ»Ö¡µÄÅö×²Âß¼­ÅÜÍê£¬±ÜÃâ¡°Ïú»Ùºó·ÃÎÊ¡±µÄ±¨´í
-            StartCoroutine(SwitchSceneRoutine());
+            var player = other.GetComponentInParent<PlayerHealth>();
+            if (!player || !player.CompareTag(playerTag)) return;
         }
+        isSwitching = true;
+        StartCoroutine(SwitchSceneRoutine(inGame));
     }
 
-    private IEnumerator SwitchSceneRoutine()
+    private IEnumerator SwitchSceneRoutine(bool inGame)
     {
-        // µÈ´ıµ±Ç°Ö¡½áÊø (»òÕßµÈ´ıÎïÀíÖ¡½áÊø)
-        yield return new WaitForEndOfFrame();
+        // ç­‰æœ¬æ¬¡ç‰©ç†å›è°ƒç»“æŸï¼Œä¸ä¾èµ–ç›¸æœºæ¸²æŸ“æˆ– Game è§†å›¾æ˜¯å¦å¯è§ã€‚
+        yield return null;
+        if (inGame)
+        {
+            SnowMenu.Get().Load(targetSceneName);
+            yield break;
+        }
 
-        // È·±£Ê±¼äÁ÷ËÙ»Ö¸´ (·ÀÖ¹Ö®Ç°µÄÔİÍ£µ¼ÖÂĞÂ³¡¾°¿¨×¡)
         Time.timeScale = 1f;
-
-        // ¼ÓÔØĞÂ³¡¾°
         SceneManager.LoadScene(targetSceneName);
     }
 }

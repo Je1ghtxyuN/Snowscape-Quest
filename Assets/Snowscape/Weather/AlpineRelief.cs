@@ -7,32 +7,41 @@ namespace Snowscape.Landscape
 {
     public static class AlpineRelief
     {
-        public static void Apply(Scene scene)
+        // One shared instance per surface type. The scene's Snowfall owns the copies.
+        private static Material Variant(Material surface, string name, bool distant, bool authored)
+        {
+            var material = new Material(surface) { name = name };
+            if (distant) material.EnableKeyword("_ALPINE_DISTANT");
+            if (authored) material.SetFloat("_Backdrop", 1f);
+            return material;
+        }
+
+        internal static Material[] Apply(Scene scene, MeshRenderer[] scenery)
         {
             var surface = Resources.Load<Material>("AlpineGround");
-            if (!surface || !surface.shader.isSupported) return;
+            if (!surface || !surface.shader.isSupported) return null;
             var meshes = new Dictionary<string, Mesh>();
             foreach (var mesh in Resources.LoadAll<Mesh>("Ridge")) meshes[mesh.name] = mesh;
-            var backdrop = new MaterialPropertyBlock();
-            backdrop.SetFloat("_Backdrop", 1f);
-            foreach (var source in Object.FindObjectsByType<MeshRenderer>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+            Material peaks = null, cliffs = null, nearCliffs = null;
+            foreach (var source in scenery)
             {
-                if (source.gameObject.scene != scene || !source.enabled) continue;
+                if (!source || !source.enabled || source.gameObject.scene != scene) continue;
                 string label = source.name;
                 int suffix = label.IndexOf(" (", System.StringComparison.Ordinal);
                 if (suffix >= 0) label = label.Substring(0, suffix);
-                // The large outer range uses its own, already detailed cliff geometry.
-                // Give it the same snow line without interpreting its artist vertex
-                // colours as the packed attributes of the smaller baked landforms.
+                // Authored cliffs have no packed vertex attributes. Cliff02c is in
+                // the playable valley, so it still needs full normals and shadows.
                 if (label == "Cliff04_Snow" || label == "Cliff04Snow" || label == "Cliff02c")
                 {
-                    source.sharedMaterial = surface;
-                    source.SetPropertyBlock(backdrop);
+                    source.sharedMaterial = label == "Cliff02c"
+                        ? (nearCliffs ??= Variant(surface, "Alpine Cliffs", false, true))
+                        : (cliffs ??= Variant(surface, "Distant Cliffs", true, true));
                     continue;
                 }
                 if (label == "BigCliffWithPlants") label = "BigCliff";
                 if (!meshes.TryGetValue(label + "_0", out Mesh high) || source.transform.Find("Alpine rock")) continue;
+                bool distant = label == "DistantBackgroundMountains";
+                if (distant) peaks ??= Variant(surface, "Distant Peaks", true, false);
 
                 // Leave the baked batch, collider, navigation and original layer intact.
                 // A missing resource never hides the authored renderer.
@@ -44,11 +53,10 @@ namespace Snowscape.Landscape
                     part.transform.SetParent(root.transform, false);
                     part.AddComponent<MeshFilter>().sharedMesh = mesh;
                     var draw = part.AddComponent<MeshRenderer>();
-                    draw.sharedMaterial = surface;
+                    draw.sharedMaterial = distant ? peaks : surface;
                     draw.renderingLayerMask = source.renderingLayerMask;
                     draw.receiveShadows = true;
-                    draw.shadowCastingMode = label == "DistantBackgroundMountains" ?
-                        ShadowCastingMode.Off : source.shadowCastingMode;
+                    draw.shadowCastingMode = distant ? ShadowCastingMode.Off : source.shadowCastingMode;
                     draw.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
                     return draw;
                 }
@@ -62,6 +70,7 @@ namespace Snowscape.Landscape
                 }
                 source.enabled = false;
             }
+            return new[] { peaks, cliffs, nearCliffs };
         }
     }
 }

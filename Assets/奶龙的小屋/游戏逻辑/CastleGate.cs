@@ -15,7 +15,6 @@ public class CastleGate : MonoBehaviour
     private Vector3 rightDoorInitialRotation;
     private Vector3 leftDoorTargetRotation;
     private Vector3 rightDoorTargetRotation;
-    private bool isRotating = false;
 
     [Header("碰撞体设置")]
     public Collider specificColliderToRemove;
@@ -43,35 +42,36 @@ public class CastleGate : MonoBehaviour
         }
 
         if (triggerCollider != null) triggerCollider.isTrigger = true;
+        // 关卡里的触发器横跨入口，但后沿到门扇还有约 14 米。只延长通向门扇的一端。
+        if (gameObject.scene.path == "Assets/Scenes/SnowmanGame/1.unity" &&
+            triggerCollider is BoxCollider approach && specificColliderToRemove)
+        {
+            Vector3 barrier = approach.transform.InverseTransformPoint(specificColliderToRemove.bounds.center);
+            float gap = barrier.z - (approach.center.z + approach.size.z * 0.5f);
+            if (gap > 0f)
+            {
+                approach.size += Vector3.forward * gap;
+                approach.center += Vector3.forward * (gap * 0.5f);
+            }
+        }
     }
 
-    // ⭐ 核心修改：检查是否所有回合已结束
-    private bool CanOpenGate()
-    {
-        if (GameRoundManager.Instance == null) return false;
-        return GameRoundManager.Instance.isGameComplete;
-    }
+    private void OnTriggerEnter(Collider other) => TryOpen(other);
 
-    private void OnTriggerEnter(Collider other)
-    {
-        if (hasOpened) return;
+    // 玩家可能在触发区内完成最后一波。恢复探索后无需再走出、走回。
+    private void OnTriggerStay(Collider other) => TryOpen(other);
 
-        // ⭐ 修改：判断条件改为 CanOpenGate()
-        if (other.CompareTag("Player") && CanOpenGate())
-        {
-            StartCoroutine(OpenGateSequence());
-            Debug.Log("大门开启！");
-        }
-        else if (other.CompareTag("Player") && !CanOpenGate())
-        {
-            Debug.Log("门是锁着的，还需要清空更多敌人。");
-        }
+    private void TryOpen(Collider other)
+    {
+        var round = GameRoundManager.Instance;
+        if (hasOpened || !round || !round.isGameComplete || SnowMenu.BlocksGameplay) return;
+        if (!other.CompareTag("Player") && !other.GetComponentInParent<PlayerHealth>()) return;
+        StartCoroutine(OpenGateSequence());
     }
 
     private IEnumerator OpenGateSequence()
     {
         hasOpened = true;
-        isRotating = true;
 
         if (openSound != null) audioSource.PlayOneShot(openSound);
 
@@ -93,7 +93,6 @@ public class CastleGate : MonoBehaviour
 
         leftDoor.localEulerAngles = leftDoorTargetRotation;
         rightDoor.localEulerAngles = rightDoorTargetRotation;
-        isRotating = false;
 
         if (specificColliderToRemove != null) specificColliderToRemove.enabled = false;
         if (triggerCollider != null) triggerCollider.enabled = false;

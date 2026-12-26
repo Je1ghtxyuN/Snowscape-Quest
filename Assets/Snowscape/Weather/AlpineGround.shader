@@ -22,6 +22,7 @@ Shader "Snowscape/Alpine Ground"
             #pragma target 3.0
             #pragma multi_compile_instancing
             #pragma multi_compile_fog
+            #pragma multi_compile_local_fragment _ _ALPINE_DISTANT
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -79,9 +80,6 @@ Shader "Snowscape/Alpine Ground"
                 float2 windUV = p.xz + p.y * float2(.36, .73);
                 half wind = SAMPLE_TEXTURE2D(_Drift, sampler_Drift, windUV * .058).r;
                 half fleck = SAMPLE_TEXTURE2D(_Drift, sampler_Drift, windUV.yx * .36).r;
-                half2 powder = UnpackNormal(SAMPLE_TEXTURE2D(_Snow, sampler_Snow, p.xz * .28)).xy;
-                half2 crust = UnpackNormal(SAMPLE_TEXTURE2D(_Snow, sampler_Snow,
-                    (p.xz + p.y * .61).yx * 1.72)).xy;
                 half3 w = n*n;
                 w *= w;
                 w /= max(.001h, dot(w, half3(1,1,1)));
@@ -91,8 +89,19 @@ Shader "Snowscape/Alpine Ground"
                             + SAMPLE_TEXTURE2D(_Strata,sampler_Strata,uv.xz).rgb * w.y
                             + SAMPLE_TEXTURE2D(_Strata,sampler_Strata,uv.xy).rgb * w.z;
                 half2 nx = UnpackNormal(SAMPLE_TEXTURE2D(_Cliff,sampler_Cliff,uv.zy)).xy;
-                half2 ny = UnpackNormal(SAMPLE_TEXTURE2D(_Cliff,sampler_Cliff,uv.xz)).xy;
                 half2 nz = UnpackNormal(SAMPLE_TEXTURE2D(_Cliff,sampler_Cliff,uv.xy)).xy;
+                // The horizontal projection contributes no Y to grain. Dropping it
+                // and snow micro-normals leaves the distant snow line unchanged.
+                #if defined(_ALPINE_DISTANT)
+                    half2 ny = half2(0,0);
+                    half3 pack = half3(0,0,0);
+                #else
+                    half2 ny = UnpackNormal(SAMPLE_TEXTURE2D(_Cliff,sampler_Cliff,uv.xz)).xy;
+                    half2 powder = UnpackNormal(SAMPLE_TEXTURE2D(_Snow, sampler_Snow, p.xz * .28)).xy;
+                    half2 crust = UnpackNormal(SAMPLE_TEXTURE2D(_Snow, sampler_Snow,
+                        (p.xz + p.y * .61).yx * 1.72)).xy;
+                    half3 pack = half3(powder.x*.64h + crust.y*.37h, 0, powder.y*.64h + crust.x*.37h);
+                #endif
                 half3 grain = half3(0,nx.y,nx.x)*w.x + half3(ny.x,0,ny.y)*w.y + half3(nz.x,nz.y,0)*w.z;
                 half luminance = dot(stone,half3(.25,.65,.1));
                 half3 rock = lerp(luminance.xxx, stone, .24h) * half3(.87,.91,1.0)
@@ -105,17 +114,17 @@ Shader "Snowscape/Alpine Ground"
                 half snow = smoothstep(edge-.10h,edge+.10h,deposited);
                 snow = lerp(snow, smoothstep(.52h,.73h,wind*.68h + fleck*.39h +
                     (1-ao)*.48h - luminance*.6h), street);
-                half3 pack = half3(powder.x*.64h + crust.y*.37h, 0, powder.y*.64h + crust.x*.37h);
                 n = normalize(n + lerp(grain*.77h, pack, snow));
                 half3 frost = lerp(half3(.595,.689,.775),half3(.89,.936,.98),
                     saturate(wind*.7h + fleck*.24h + .16h*bed));
                 half3 baseColor = lerp(rock, frost, snow);
-                #if defined(_MAIN_LIGHT_SHADOWS_SCREEN)
-                    float4 coord = ComputeScreenPos(TransformWorldToHClip(p));
+                #if defined(_ALPINE_DISTANT)
+                    Light sun = GetMainLight();
+                #elif defined(_MAIN_LIGHT_SHADOWS_SCREEN)
+                    Light sun = GetMainLight(ComputeScreenPos(TransformWorldToHClip(p)));
                 #else
-                    float4 coord = TransformWorldToShadowCoord(p);
+                    Light sun = GetMainLight(TransformWorldToShadowCoord(p));
                 #endif
-                Light sun = GetMainLight(coord);
                 half3 light = sun.color * sun.shadowAttenuation * sun.distanceAttenuation;
                 half diffuse = saturate((dot(n, sun.direction) + snow * .10h) / (1 + snow * .1h));
                 half3 view = GetWorldSpaceNormalizeViewDir(p);

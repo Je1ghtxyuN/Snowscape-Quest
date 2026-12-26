@@ -3,6 +3,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
 using Object = UnityEngine.Object;
@@ -234,6 +235,13 @@ public static class SnowscapeChecks
                 Advance();
                 break;
             case 2:
+                if (exploring)
+                {
+                    if (!SnowscapeExitChecks.Tick()) return;
+                    SnowMenu.Get().Load("1");
+                    Advance();
+                    return;
+                }
                 Require(game && !game.SpawnFailed, "No valid spawn points in the live scene.");
                 if (SnowMenu.Get().Page == SnowMenu.Screen.None && SnowMenu.BlocksGameplay) return;
                 if (game.IsChoosingUpgrade)
@@ -256,18 +264,11 @@ public static class SnowscapeChecks
                 if (game.HasEnded)
                 {
                     Require(game.isGameComplete && game.TotalKills == expectedKills, "Victory or score incorrect.");
-                    if (!exploring)
-                    {
-                        if (!SnowMenu.Get().Ready) return;
-                        Require(SnowMenu.Get().Page == SnowMenu.Screen.Result && Time.timeScale == 0f, "No victory menu.");
-                        Capture("victory");
-                        SnowMenu.Get().Close();
-                        exploring = true;
-                        return;
-                    }
-                    Require(Time.timeScale > 0f, "Free exploration stayed paused.");
-                    SnowMenu.Get().Load("1");
-                    Advance();
+                    if (!SnowMenu.Get().Ready) return;
+                    Require(SnowMenu.Get().Page == SnowMenu.Screen.Result && Time.timeScale == 0f, "No victory menu.");
+                    Capture("victory");
+                    SnowMenu.Get().Close();
+                    exploring = true;
                     return;
                 }
                 Require(Time.timeScale > 0f, "Combat stayed paused after menu exit.");
@@ -322,6 +323,7 @@ public static class SnowscapeChecks
                     TestGrip(Object.FindObjectOfType<SnowballThrower>(true));
                 }
                 if (game.TotalKills == 2) Capture("hud");
+                if (game.TotalKills == expectedKills - 1 && !SnowscapeExitChecks.Tick()) return;
                 int before = game.TotalKills;
                 var health = enemy.GetComponent<SnowmanHealth>();
                 health.TakeDamage(1000f);
@@ -347,11 +349,28 @@ public static class SnowscapeChecks
                 Advance();
                 break;
             case 4:
-                if (SceneManager.GetActiveScene().path != Main) return;
+                if (SceneManager.GetActiveScene().path != Main || !SnowMenu.Get().Ready) return;
                 Require(!game && Time.timeScale == 1f && SnowMenu.Get().Page == SnowMenu.Screen.Home,
                     "Return to menu did not reset the game.");
                 Require(firstError == null, firstError);
                 Debug.Log("[Snowscape] PASS menu, intro, physical spawns, model, parry, upgrades, victory, reload, defeat and return");
+                Advance();
+                break;
+            case 5:
+                if (Environment.GetCommandLineArgs().Contains("-snowModes") && !SnowscapeModeChecks.Tick()) return;
+                Require(firstError == null, firstError);
+                if (Environment.GetCommandLineArgs().Contains("-snowBenchmark"))
+                {
+                    SnowscapeRenderChecks.Begin();
+                    Object.FindObjectOfType<MainMenuController>(true).SelectDifficultyAndStart((int)DifficultyLevel.Normal);
+                    Advance();
+                    return;
+                }
+                Finish(0);
+                break;
+            case 6:
+                if (!SnowscapeRenderChecks.Tick()) return;
+                Require(firstError == null, firstError);
                 Finish(0);
                 break;
         }
@@ -360,6 +379,29 @@ public static class SnowscapeChecks
     private static void CheckLandscape()
     {
         if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
+        var scene = SceneManager.GetActiveScene();
+        var shaders = new System.Collections.Generic.HashSet<string>();
+        foreach (var root in scene.GetRootGameObjects())
+        {
+            foreach (var node in root.GetComponentsInChildren<Transform>(true))
+                Require(GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(node.gameObject) == 0,
+                    $"Missing script on {node.name} in {scene.name}.");
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>())
+            {
+                // GetComponentsInChildren also returns renderers on an inactive root itself.
+                if (!renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                foreach (var m in renderer.sharedMaterials)
+                {
+                    Require(m && m.shader && m.shader.isSupported && m.shader.name != "Hidden/InternalErrorShader",
+                        $"Invalid material on {renderer.name} in {scene.name}.");
+                    shaders.Add(m.shader.name);
+                }
+            }
+        }
+        Debug.Log($"[Snowscape] {scene.name} active renderer shaders: {string.Join(", ", shaders)}");
+        if (shaders.Contains("Custom/WaterFall"))
+            Require(Camera.main.GetUniversalAdditionalCameraData().requiresDepthTexture,
+                "An active waterfall needs depth for edge foam.");
         foreach (string name in new[] { "Alpine rock", "Winter Lodge", "Alpine Fir" })
         {
             var root = GameObject.Find(name);

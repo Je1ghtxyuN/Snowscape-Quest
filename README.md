@@ -85,6 +85,28 @@ Designed as a complementary therapy tool for burn injury rehabilitation. The gam
 
 `Snowfall` 在两个正式场景中替换旧的分区降雪，近景上限 580、远景上限 1330，低画质取 76%。世界坐标中的雪花会在近眼处淡出。撞击雪粉、雪地脚印与空间撞击音分别最多保留 224 个粒子、28 枚脚印和 6 个音源。这些数字是配置上限，实际性能需在目标设备上测量。
 
+### Windows 串流到 PICO Neo3
+
+Windows 版默认使用 `PCVR`，保留 OpenXR、原始渲染比例、4 倍 MSAA 和完整雪量。主光阴影使用 2048 贴图、两级级联和 38 米覆盖范围，LOD Bias 为 1.12，关闭 HDR。A/B 组继续给 Crest 提供深度图。C/D 组确认本场景水环境已关闭后，相机才跟随渲染管线的深度设置。Android 默认画质不变。
+
+先连接有线或无线串流，确认电脑上的 OpenXR 运行时已经识别头显和手柄，再启动 Windows 游戏。直接运行时不会采集帧时间。需要对照时，在可执行文件目录下用 PowerShell 分别启动两次，每次退出后再进行下一次。
+
+```powershell
+.\Snowscape.exe -snowStats -logFile "$PWD\PCVR.log"
+.\Snowscape.exe -snowUltra -snowStats -logFile "$PWD\Ultra.log"
+```
+
+`-snowUltra` 只在本次运行选择原 Ultra 档。加上 `-snowStats` 后，同一场景内每 600 帧写入一条 `[PCVR]` 本地日志，无需打开游戏内面板。建议固定串流分辨率、刷新率和机位，分别在主菜单、树林、城门和多敌人战斗中对照。
+
+| 日志项 | 读法 |
+| --- | --- |
+| `XR`、`eye`、`Hz` | XR 显示是否运行、应用眼纹理尺寸和刷新率。XR 为 False 时只代表桌面运行。 |
+| `intervalMs(p50/p95)` | 游戏帧间隔中位数与第 95 百分位，包含等待运行时的时间。90 Hz 对应 11.11 ms，72 Hz 对应 13.89 ms。 |
+| `appGpuMs(p95)`、`gpuSamples` | XR 报告的应用 GPU 耗时第 95 百分位及有效样本数。 |
+| `droppedTotal` | XR 运行时报告的累计丢帧，比较同一连接前后两条记录的增量。 |
+
+运行时没有提供的指标显示为 `n/a`。应用统计不含头显端解码或网络延迟。若本地耗时平稳但无线串流仍卡顿，在相同刷新率和分辨率下对照有线串流，并查看串流软件的编码与传输数据。
+
 ### 回归检查
 
 - 编辑器菜单 `Tools > Snowscape > Validate assets and game rules` 检查构建场景、材质、网格、固定种子抽取、重抽以及生命值边界。还会在独立预览场景取原攻击动画的 6 个时刻，逐档核对原始顶点变形与右手关节运动。
@@ -100,6 +122,11 @@ $job = Start-Process -FilePath $editor -ArgumentList $arguments -WindowStyle Hid
 Select-String -LiteralPath $log -Pattern '\[Snowscape\]'
 if ($job.ExitCode -ne 0) { throw 'Unity 测试失败，请查看日志' }
 ```
+
+额外检查可在上面的 `$arguments` 中加入下列参数。
+
+- `-snowModes` 在普通模式通关、穿过城门、进入传送门、重开与失败回归后，追加简单、困难、无尽模式。每波等待至少一个实际敌人生成，再用计分回调推进目标。无尽模式检查第三波后主动结束。A、B、C 组只在测试运行中切换，正式场景仍使用保存的分组。
+- `-snowBenchmark` 在功能检查后单独加载普通模式。请断开头显并保留图形设备。测试冻结战斗，在四个固定视角下交错渲染 Ultra 和 PCVR，各重复四轮。每个视角按 1832 × 1920 单视角渲染，预热 6 组，再取 25 组的中位数。每组连续渲染 3 次，等待 GPU 回读后将总用时除以 3。结果见日志中的 `BENCH` 和 `Logs/SnowscapeBench` 下的 PNG。两个画质档共享场景优化。结果包含编辑器开销，不能折算成双眼串流帧率。
 
 射线测试通过 XRUIInputModule 注册两个模拟手柄，经 TrackedDeviceGraphicRaycaster 逐帧检查悬停、按下移出、松开、返回和双手同时提交。握把测试会确认右手动作有绑定，再创建临时的 XR Direct Interactor，调用和握把回调相同的抓取、释放方法。测试会检查重复握持只创建一个选中目标、持球时关闭碰撞、松手后恢复物理飞行。硬件输入事件需在头显中另行验证。
 

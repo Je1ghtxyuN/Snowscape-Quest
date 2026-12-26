@@ -7,7 +7,7 @@ namespace Snowscape.Cabins
     {
         private const string Root = "Winter Lodge";
 
-        public static void Apply(Scene scene)
+        internal static void Apply(Scene scene, MeshRenderer[] scenery)
         {
             var library = Resources.LoadAll("Snowscape/Lodge");
             var pieces = new Mesh[4, 2];
@@ -22,10 +22,9 @@ namespace Snowscape.Cabins
             }
             if (!surface || !surface.shader || !surface.shader.isSupported) return;
 
-            foreach (var old in Object.FindObjectsByType<MeshRenderer>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+            foreach (var old in scenery)
             {
-                if (!old.enabled || old.gameObject.scene != scene) continue;
+                if (!old || !old.enabled || old.gameObject.scene != scene) continue;
                 string label = old.name;
                 // Six village houses have the negative scale on a renderer child.
                 // Use the parent's family, but keep that child's transform as the pivot.

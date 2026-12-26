@@ -6,6 +6,8 @@ using UnityEngine.SceneManagement;
 public sealed class Snowfall : MonoBehaviour
 {
     private static Snowfall active;
+    private MeshRenderer[] scenery;
+    private Material[] reliefMaterials;
     private Transform viewer;
     private ParticleSystem near, far, powder, tracks;
     private Mesh tread, contact;
@@ -30,12 +32,20 @@ public sealed class Snowfall : MonoBehaviour
         var go = new GameObject("雪境 · 飘雪与落雪");
         SceneManager.MoveGameObjectToScene(go, scene);
         active = go.AddComponent<Snowfall>();
+        // Take one snapshot before planting. The later passes must not scan the
+        // thousand extra LOD renderers the trees create during sceneLoaded.
+        active.scenery = FindObjectsByType<MeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        Snowscape.Forest.AlpineFir.Plant(scene, active.scenery);
     }
 
     private void Start()
     {
-        Snowscape.Cabins.WinterCabins.Apply(gameObject.scene);
-        Snowscape.Landscape.AlpineRelief.Apply(gameObject.scene);
+        if (scenery != null)
+        {
+            Snowscape.Cabins.WinterCabins.Apply(gameObject.scene, scenery);
+            reliefMaterials = Snowscape.Landscape.AlpineRelief.Apply(gameObject.scene, scenery);
+            scenery = null;
+        }
         var material = Resources.Load<Material>("SnowscapeSnow");
         if (!material || !material.shader.isSupported || !Camera.main)
         {
@@ -294,6 +304,8 @@ public sealed class Snowfall : MonoBehaviour
         if (tread) Destroy(tread);
         if (flakeMaterial) Destroy(flakeMaterial);
         if (dustMaterial) Destroy(dustMaterial);
+        if (reliefMaterials != null)
+            foreach (var material in reliefMaterials) if (material) Destroy(material);
         foreach (var source in impacts) if (source) Destroy(source.gameObject);
     }
 }

@@ -6,18 +6,8 @@ namespace Snowscape.Forest
 {
     public static class AlpineFir
     {
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-        private static void Register()
+        internal static void Plant(Scene scene, MeshRenderer[] scenery)
         {
-            SceneManager.sceneLoaded -= Plant;
-            SceneManager.sceneLoaded += Plant;
-        }
-
-        private static void Plant(Scene scene, LoadSceneMode mode)
-        {
-            if (scene.path != "Assets/Scenes/SnowmanGame/1.unity" &&
-                scene.path != "Assets/Scenes/SnowmanGame/主菜单.unity") return;
-
             Material bark = Resources.Load<Material>("Snowscape/FirSurface");
             Mesh[] assets = Resources.LoadAll<Mesh>("Snowscape/AlpineFir");
             Material foliage = null, endgrain = null;
@@ -41,10 +31,9 @@ namespace Snowscape.Forest
             }
 
             // Match only the original arctic tree families, not unrelated vegetation.
-            foreach (var source in Object.FindObjectsByType<MeshRenderer>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+            foreach (var source in scenery)
             {
-                if (source.gameObject.scene != scene || !source.enabled) continue;
+                if (!source || !source.enabled || source.gameObject.scene != scene) continue;
                 string label = source.name;
                 bool isBare = Matches(label, "SnowyDeadTree1") || Matches(label, "SnowyDeadTree2");
                 int model = Matches(label, "SnowyTreeLog") ? 5 : Matches(label, "SnowyTreeStump") ? 6 : -1;

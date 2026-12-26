@@ -1,5 +1,6 @@
 ﻿using UnityEngine;
 using System.Collections.Generic;
+using UnityEngine.Rendering.Universal;
 
 /// <summary>
 /// 环境管理器 V2.0：支持物体显隐控制 + Tag 动态替换
@@ -40,6 +41,10 @@ public class ExperimentEnvironmentManager : MonoBehaviour
         // 询问总控：当前组别是否允许水环境存在？
         // (A组和B组允许，C组和D组不允许)
         bool enableWaterEnv = ExperimentVisualControl.Instance.ShouldEnableWaterEnvironment();
+#if UNITY_STANDALONE_WIN
+        // 记录实际运行的水体。Crest 在 OnDisable 中清空 Instance，缺失或启动失败时保留相机设置。
+        var ocean = enableWaterEnv ? null : Crest.OceanRenderer.Instance;
+#endif
 
         if (showDebugLog)
         {
@@ -75,5 +80,30 @@ public class ExperimentEnvironmentManager : MonoBehaviour
                 }
             }
         }
+
+#if UNITY_STANDALONE_WIN
+        if (ocean) UsePipelineDepthAfterHidingWater(ocean);
+#endif
     }
+
+#if UNITY_STANDALONE_WIN
+    // 分组随场景初始化一次。仅解除本场景战斗相机的强制取样深度，不改变管线资产。
+    private void UsePipelineDepthAfterHidingWater(Crest.OceanRenderer ocean)
+    {
+        if (!ocean.OceanMaterial || ocean.gameObject.scene != gameObject.scene ||
+            !objectsToDisable.Contains(ocean.gameObject) || Crest.OceanRenderer.Instance ||
+            FindAnyObjectByType<Crest.OceanRenderer>()) return;
+
+        foreach (var obj in objectsToDisable)
+            if (!obj || obj.activeSelf) return;
+
+        var camera = Camera.main;
+        if (camera && camera.gameObject.scene == gameObject.scene &&
+            camera.TryGetComponent(out UniversalAdditionalCameraData data) &&
+            data.requiresDepthOption == CameraOverrideOption.On)
+        {
+            data.requiresDepthOption = CameraOverrideOption.UsePipelineSettings;
+        }
+    }
+#endif
 }
