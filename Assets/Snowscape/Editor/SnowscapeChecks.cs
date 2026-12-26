@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -76,6 +77,7 @@ public static class SnowscapeChecks
         Require(cabins.Length == 8 && cabins.All(m => m.vertexCount > 20) &&
                 Resources.LoadAll<Material>("Snowscape/Lodge").Any(m => m.shader && !ShaderUtil.ShaderHasError(m.shader)),
                 "Missing house models or surface.");
+        CheckWorkshop();
         var ridges = Resources.LoadAll<Mesh>("Ridge");
         Require(ridges.Length == 17 && ridges.All(m => m.vertexCount > 10 &&
                 m.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color)), "Incomplete terrain relief.");
@@ -376,6 +378,41 @@ public static class SnowscapeChecks
         }
     }
 
+    private static void CheckWorkshop()
+    {
+        const string library = "Snowscape/Workshop";
+        var material = Resources.LoadAll<Material>(library).Single();
+        Require(material.shader && !ShaderUtil.ShaderHasError(material.shader) && material.enableInstancing &&
+                material.GetTexture("_Surfaces") is Texture2DArray maps && maps.depth == 7 && maps.mipmapCount > 1,
+                "Incomplete workshop surface array.");
+        var meshes = Resources.LoadAll<Mesh>(library).ToDictionary(x => x.name);
+        var sources = File.ReadAllLines(AssetDatabase.GetAssetPath(material))
+            .Where(line => !string.IsNullOrWhiteSpace(line)).ToArray();
+        Require(sources.Length >= 19 && meshes.Count == 2 * sources.Length, "Missing workshop variants.");
+        foreach (string source in sources)
+        {
+            string key = Path.GetFileName(source.Trim());
+            var close = meshes[key + "_0"];
+            var far = meshes[key + "_1"];
+            var original = AssetDatabase.LoadAllAssetsAtPath("Assets/场景文件/Lowpoly Style/Shared FBX Meshes/" +
+                source.Trim() + ".fbx").OfType<Mesh>().OrderByDescending(m => m.vertexCount).First();
+            foreach (var mesh in new[] { close, far })
+            {
+                Require(mesh.vertexCount > 10 && mesh.subMeshCount == 1 &&
+                        mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color) &&
+                        mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Tangent) &&
+                        mesh.normals.All(n => n.sqrMagnitude > .98f && n.sqrMagnitude < 1.02f),
+                        "Incomplete prop data on " + mesh.name);
+                var reference = original.bounds;
+                float tolerance = .11f * reference.size.magnitude;
+                Require((mesh.bounds.min-reference.min).magnitude < tolerance &&
+                        (mesh.bounds.max-reference.max).magnitude < tolerance, "Prop pivot/scale changed on " + mesh.name);
+            }
+            Require(far.GetIndexCount(0) < close.GetIndexCount(0), "Invalid LOD on " + key);
+        }
+        Debug.Log($"[Workshop] PASS {sources.Length} variants, {meshes.Count} meshes, one shared surface.");
+    }
+
     private static void CheckLandscape()
     {
         if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
@@ -399,6 +436,19 @@ public static class SnowscapeChecks
             }
         }
         Debug.Log($"[Snowscape] {scene.name} active renderer shaders: {string.Join(", ", shaders)}");
+        if (scene.path == Game)
+        {
+            var props = scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<LODGroup>(true))
+                .Where(g => g.name == "Winter Props").ToArray();
+            Require(props.Length > 0 && props.All(g => g.lodCount == 2 &&
+                    g.transform.parent.GetComponent<MeshRenderer>() is { enabled: false } &&
+                    g.GetLODs().All(l => l.renderers.Length == 1 && l.renderers[0].sharedMaterial)),
+                    "Missing or duplicate workshop renderers.");
+            foreach (string key in new[] { "SnowyBarrel1", "SnowyBarrels3", "Cart", "SnowyCart", "SnowyWell",
+                                            "MarketStand", "SnowyMarketStand", "SnowySignpost", "SnowyPier", "SnowyTent", "CampFireWinter" })
+                Require(props.Any(g => g.transform.Find(key + "_0")), "No installed model for " + key);
+            Debug.Log($"[Workshop] PASS {props.Length} installed props.");
+        }
         if (shaders.Contains("Custom/WaterFall"))
             Require(Camera.main.GetUniversalAdditionalCameraData().requiresDepthTexture,
                 "An active waterfall needs depth for edge foam.");

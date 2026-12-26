@@ -80,10 +80,23 @@ Designed as a complementary therapy tool for burn injury rehabilitation. The gam
 | --- | --- |
 | `AlpineFir.snowfir` | 三种雪松、两种枯树、倒木和树桩，分别提供三档网格。针叶、积雪和切端年轮在导入时生成。 |
 | `Lodge.cabin` | 四种房屋各有近远两档。窗光按建筑位置和窗格变化，木屋保留正面与侧面入口。 |
+| `Workshop.winterprops` | 为木桶、手推车、集市摊位、石井、路牌、木桩、栈桥、帐篷和营火导入 19 种模型。每种有近远两档，单个物件的木板、金属件和积雪共用一个子网格。 |
 | `Ridge.snowrelief` | 依据原 FBX 轮廓生成岩石、悬崖、浮冰、石墙和铺地。表面结合项目内的 ROCK-07 岩石贴图、PureNature 雪面法线和风纹，按坡度与凹陷分配积雪。 |
 | `WinterSky.mat` | 采用工程自带的日间天空立方图，在地平线与场景雾色过渡。主光阴影距离在 Performance 和 Quality 配置中分别为 33 和 60 米。 |
 
 `Snowfall` 在两个正式场景中替换旧的分区降雪，近景上限 580、远景上限 1330，低画质取 76%。世界坐标中的雪花会在近眼处淡出。撞击雪粉、雪地脚印与空间撞击音分别最多保留 224 个粒子、28 枚脚印和 6 个音源。这些数字是配置上限，实际性能需在目标设备上测量。
+
+### 查看水面和道具
+
+在 `1.unity` 的 `GameManager` 上查看 `ExperimentVisualControl`。项目保存的是 D 组。A、B 组显示河流和瀑布，C、D 组按实验设计关闭水环境。审阅水景时可在编辑器中临时切换至 A 组，拍摄后恢复原组别。村镇部分栈桥位于浮冰上方。
+
+用正常图形模式进入 Play Mode 查看水面。项目里的 Crest 会把 Unity 的 `-batchmode` 视为无头模式，即使有显卡也跳过水面网格生成。批处理测试可以核验道具、着色器和交互，水景需要在正常图形模式下另行检查。
+
+下图在 A 组用相同机位拍摄。左侧使用原始模型与摆放，右侧使用新模型和修正后的摆放。两侧都启用了项目里的 Crest 水体。
+
+| 河道、栈桥和营地 | 木桶、手推车、摊位和石井 |
+| --- | --- |
+| ![西岸桥头、营地和水面](Docs/Snowscape/Workshop-harbour.png) | ![雪镇道具近景](Docs/Snowscape/Workshop-details.png) |
 
 ### Windows 串流到 PICO Neo3
 

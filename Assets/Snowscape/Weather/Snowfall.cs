@@ -43,6 +43,7 @@ public sealed class Snowfall : MonoBehaviour
         if (scenery != null)
         {
             Snowscape.Cabins.WinterCabins.Apply(gameObject.scene, scenery);
+            Snowscape.Props.WinterProps.Apply(gameObject.scene, scenery);
             reliefMaterials = Snowscape.Landscape.AlpineRelief.Apply(gameObject.scene, scenery);
             scenery = null;
         }
