@@ -1,85 +1,77 @@
-using UnityEngine;
 using System.Collections;
 using RootMotion.FinalIK;
+using UnityEngine;
+using UnityEngine.XR;
 
 namespace RootMotion.Demos
 {
     public class AutoVRIKCalibrator : MonoBehaviour
     {
-        [Header("ºËĞÄ×é¼ş")]
-        [Tooltip("VRIK ×é¼şÒıÓÃ")]
         public VRIK ik;
-        [Tooltip("Ğ£×¼ÉèÖÃ")]
         public VRIKCalibrator.Settings settings;
 
-        [Header("×·×ÙÆ÷ (Trackers)")]
-        [Tooltip("Í·ÏÔÎ»ÖÃ")]
+        [Header("è¿½è¸ªç‚¹")]
         public Transform headTracker;
-        [Tooltip("(¿ÉÑ¡) ÉíÌå×·×ÙÆ÷")]
         public Transform bodyTracker;
-        [Tooltip("(¿ÉÑ¡) ×óÊÖÊÖ±ú")]
         public Transform leftHandTracker;
-        [Tooltip("(¿ÉÑ¡) ÓÒÊÖÊÖ±ú")]
         public Transform rightHandTracker;
-        [Tooltip("(¿ÉÑ¡) ×ó½Å×·×ÙÆ÷")]
         public Transform leftFootTracker;
-        [Tooltip("(¿ÉÑ¡) ÓÒ½Å×·×ÙÆ÷")]
         public Transform rightFootTracker;
 
-        [Header("×Ô¶¯Ğ£×¼ÉèÖÃ")]
-        [Tooltip("ÊÇ·ñÔÚÓÎÏ·¿ªÊ¼Ê±×Ô¶¯Ğ£×¼")]
+        [Header("è‡ªåŠ¨æ ¡å‡†")]
         public bool calibrateOnStart = true;
+        [Min(0f)] public float startDelay = 0.5f;
 
-        [Tooltip("ÑÓ³Ù¶àÉÙÃëºó½øĞĞĞ£×¼£¿(½¨ÒéÉèÖÃ 0.5 µ½ 1.0 Ãë£¬µÈ´ı VR Éè±¸×·×ÙÎÈ¶¨)")]
-        public float startDelay = 0.5f;
+        private SkinnedMeshRenderer[] avatar;
+        private bool visible, calibrated;
 
-        private void Start()
+        private void Awake()
         {
-            if (calibrateOnStart)
+            if (!calibrateOnStart || !ik || !headTracker) return;
+            avatar = ik.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            SetVisible(false);
+        }
+
+        private IEnumerator Start()
+        {
+            if (avatar == null) yield break;
+            // é¦–æ¬¡åŠ è½½å’Œæ‘˜ä¸‹å¤´æ˜¾æœŸé—´ï¼Œé»˜è®¤ä½å§¿ä¼šæŠŠè¡£é¢†æ”¾åˆ°ç›¸æœºå†…ã€‚
+            // ç­‰åˆ°æœ‰è¿ç»­ç¨³å®šçš„çœŸå®å¤´éƒ¨ä½å§¿å†è°ƒæ•´äººä½“æ¯”ä¾‹ã€‚
+            var poll = new WaitForSecondsRealtime(0.1f);
+            float since = -1f;
+            while (ik && headTracker)
             {
-                StartCoroutine(CalibrateWithDelay());
+                var head = InputDevices.GetDeviceAtXRNode(XRNode.Head);
+                bool tracked = head.isValid && headTracker.gameObject.activeInHierarchy &&
+                    (!head.TryGetFeatureValue(CommonUsages.isTracked, out bool valid) || valid);
+                if (!tracked) since = -1f;
+                else if (since < 0f) since = Time.unscaledTime;
+                else if (!calibrated && Time.unscaledTime - since >= startDelay && ik.solver.initiated)
+                    PerformCalibration();
+
+                if (visible != (tracked && calibrated)) SetVisible(tracked && calibrated);
+                yield return poll;
             }
         }
 
-        private IEnumerator CalibrateWithDelay()
+        private void SetVisible(bool show)
         {
-            // µÈ´ıÖ¸¶¨µÄÃëÊı£¬È·±£ VR Í·ÏÔºÍÊÖ±úÒÑÕıÈ·×·×Ù
-            yield return new WaitForSeconds(startDelay);
-
-            PerformCalibration();
+            visible = show;
+            foreach (var part in avatar)
+                if (part) part.forceRenderingOff = !show;
         }
 
-        /// <summary>
-        /// Ö´ĞĞĞ£×¼Âß¼­
-        /// </summary>
         public void PerformCalibration()
         {
-            if (ik == null)
-            {
-                Debug.LogError("AutoVRIKCalibrator: Î´¸³Öµ VRIK ×é¼ş£¬ÎŞ·¨Ğ£×¼£¡");
-                return;
-            }
+            if (!ik || !headTracker || !ik.solver.initiated) return;
+            VRIKCalibrator.Calibrate(ik, settings, headTracker, bodyTracker, leftHandTracker,
+                rightHandTracker, leftFootTracker, rightFootTracker);
+            calibrated = true;
+        }
 
-            if (headTracker == null)
-            {
-                Debug.LogError("AutoVRIKCalibrator: ±ØĞë¸³Öµ Head Tracker (Í·ÏÔ)£¡");
-                return;
-            }
-
-            // µ÷ÓÃ FinalIK Ìá¹©µÄ¾²Ì¬Ğ£×¼·½·¨
-            // ÕâÓë VRIKCalibrationController ÖĞ°´ÏÂ¿Õ¸ñ¼üµ÷ÓÃµÄÂß¼­ÍêÈ«Ò»ÖÂ
-            VRIKCalibrator.Calibrate(
-                ik,
-                settings,
-                headTracker,
-                bodyTracker,
-                leftHandTracker,
-                rightHandTracker,
-                leftFootTracker,
-                rightFootTracker
-            );
-
-            Debug.Log("VRIK ×Ô¶¯Ğ£×¼Íê³É£¡");
+        private void OnDestroy()
+        {
+            if (avatar != null) SetVisible(true);
         }
     }
 }

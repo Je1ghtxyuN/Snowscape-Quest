@@ -1,9 +1,10 @@
-﻿using UnityEngine;
 using TMPro;
-using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.SceneManagement;
 
 public class UpgradeUIManager : MonoBehaviour
 {
+    // 保留原有预制体和外部脚本使用的类型。实际抽取与生效逻辑统一由 UpgradeDeck 管理。
     [System.Serializable]
     public class UpgradeOption
     {
@@ -12,172 +13,104 @@ public class UpgradeUIManager : MonoBehaviour
         [TextArea] public string description;
     }
 
-    [Header("UI组件引用")]
     [SerializeField] private GameObject upgradePanel;
     [SerializeField] private TextMeshProUGUI leftButtonText;
     [SerializeField] private TextMeshProUGUI rightButtonText;
-
-    [Header("特效引用 ")]
     [SerializeField] private GameObject levelUpEffectPrefab;
-
-    [Tooltip("请选择地面的Layer")]
-    [SerializeField] private LayerMask groundLayer;
-
-    [Header("升级池设置")]
-    [SerializeField] private List<UpgradeOption> upgradePool = new List<UpgradeOption>();
-
-    [Header("VR显示设置")]
-    [SerializeField] private float displayDistance = 2f;
-    [SerializeField] private float heightOffset = -0.3f;
     [SerializeField] private float playerFeetOffset = -1.7f;
+    private TextMeshProUGUI feedback;
 
-    private UpgradeOption currentLeftUpgrade;
-    private UpgradeOption currentRightUpgrade;
-    private Transform playerCamera;
-
-    void Start()
+    // 旧场景将此脚本挂在可抓取的面板本身。仅隐藏旧物体，
+    // 新面板、输入及计时均由独立的 SnowMenu 承担。
+    private void Start()
     {
-        if (Camera.main != null) playerCamera = Camera.main.transform;
-        if (upgradePanel != null) upgradePanel.SetActive(false);
-
-        // 如果没有配置，添加默认配置
-        if (upgradePool.Count == 0)
-        {
-            upgradePool.Add(new UpgradeOption { id = "HEAL", displayText = "恢复生命\n<size=60%>回复 30 点血量</size>" });
-            upgradePool.Add(new UpgradeOption { id = "DAMAGE", displayText = "力量强化\n<size=60%>提升 20% 伤害</size>" });
-            upgradePool.Add(new UpgradeOption { id = "SPEED", displayText = "迅捷步伐\n<size=60%>提升 20% 移速</size>" });
-            upgradePool.Add(new UpgradeOption { id = "SWORD", displayText = "寒冰之剑\n<size=60%>解锁近战武器 (按B切换)</size>" });
-            upgradePool.Add(new UpgradeOption { id = "PET_MULTI", displayText = "精灵散射\n<size=60%>精灵子弹数量 +1</size>" });
-            upgradePool.Add(new UpgradeOption { id = "PET_RATE", displayText = "精灵急速\n<size=60%>精灵射速提升 25%</size>" });
-            upgradePool.Add(new UpgradeOption { id = "PET_DMG", displayText = "精灵强化\n<size=60%>精灵伤害提升 30%</size>" });
-        }
+        if (upgradePanel) upgradePanel.SetActive(false);
     }
+
+    private SnowMenu Menu => SnowMenu.Get(leftButtonText ? leftButtonText.font :
+        rightButtonText ? rightButtonText.font : null);
 
     public void ShowUpgradePanel()
     {
-        if (upgradePanel == null) return;
-
-        if (playerCamera != null)
+        var game = GameRoundManager.Instance;
+        if (!game || !game.IsChoosingUpgrade) return;
+        var menu = Menu;
+        menu.Open(SnowMenu.Screen.Upgrade, "选择强化",
+            $"第 {game.currentRoundIndex + 1} 波完成    /    选择一项，进入下一波", pause: true);
+        int count = game.Choices.Count;
+        for (int i = 0; i < count; i++)
         {
-            Vector3 newPos = playerCamera.position + playerCamera.forward * displayDistance + Vector3.up * heightOffset;
-            upgradePanel.transform.position = newPos;
-            upgradePanel.transform.LookAt(playerCamera);
-            upgradePanel.transform.Rotate(0, 180f, 0);
+            int index = i;
+            var card = game.Choices[i];
+            float x = (i - (count - 1) * .5f) * 353f;
+            var button = menu.Button("", x, -28, 334, 232, () => Choose(index));
+            button.name = card.Title;
+            string kind = card.Temporary ? "一次性" : $"等级 {card.Level}/{card.MaxLevel}";
+            menu.Label(button.transform, $"{card.Category}   |   {kind}", 0, 85, 306, 43, 29, SnowMenu.Gold);
+            menu.Label(button.transform, card.Title, 0, 32, 306, 60, 46, Color.white);
+            menu.Label(button.transform, card.Description, 0, -52, 304, 109, 31, Color.white, true);
         }
+        bool canReroll = game.RerollsRemaining > 0;
+        if (canReroll)
+            menu.Button($"重抽  |  剩余 {game.RerollsRemaining} 次", -279, -195, 411, 73, Reroll, 33);
+        feedback = menu.Label(menu.Content, "每收集 4 枚冰晶，增加 1 次重抽", canReroll ? 218 : 0,
+            -195, 585, 67, 30, SnowMenu.Ice);
+    }
 
-        RandomizeUpgrades();
-        upgradePanel.SetActive(true);
-        Time.timeScale = 0f;
+    private void Reroll()
+    {
+        var game = GameRoundManager.Instance;
+        if (game && game.TryReroll()) ShowUpgradePanel();
+        else if (feedback) feedback.text = "没有新选项，重抽次数已保留";
     }
 
     public void HideUpgradePanel()
     {
-        if (upgradePanel != null) upgradePanel.SetActive(false);
-        Time.timeScale = 1f;
+        if (SnowMenu.Current == SnowMenu.Screen.Upgrade) Menu.Close();
     }
 
-    private void RandomizeUpgrades()
+    public void OnLeftButtonClicked() => Choose(0);
+    public void OnRightButtonClicked() => Choose(1);
+
+    private void Choose(int index)
     {
-        List<UpgradeOption> validPool = new List<UpgradeOption>();
-
-        foreach (var option in upgradePool)
+        var game = GameRoundManager.Instance;
+        if (!game || !game.IsChoosingUpgrade || index < 0 || index >= game.Choices.Count) return;
+        string title = game.Choices[index].Title;
+        if (!game.TryChooseUpgrade(index))
         {
-            if (option.id == "SWORD")
-            {
-                if (PlayerUpgradeHandler.Instance != null && !PlayerUpgradeHandler.Instance.IsSwordUnlocked())
-                {
-                    validPool.Add(option);
-                }
-            }
-            else
-            {
-                validPool.Add(option);
-            }
-        }
-
-        if (validPool.Count < 2)
-        {
-            Debug.LogWarning("有效升级选项不足2个！");
+            if (feedback) feedback.text = "此强化暂不可用，请重新选择";
             return;
         }
-
-        int index1 = Random.Range(0, validPool.Count);
-        int index2 = index1;
-        while (index2 == index1)
-        {
-            index2 = Random.Range(0, validPool.Count);
-        }
-
-        currentLeftUpgrade = validPool[index1];
-        currentRightUpgrade = validPool[index2];
-
-        if (leftButtonText != null) leftButtonText.text = currentLeftUpgrade.displayText;
-        if (rightButtonText != null) rightButtonText.text = currentRightUpgrade.displayText;
+        if (game.HasEnded) return;
+        if (game.gameInfoUI) game.gameInfoUI.Notify("已获得  |  " + title);
+        if (PlayerVoiceSystem.Instance) PlayerVoiceSystem.Instance.PlayVoice("Level_Up");
+        if (ExperimentVisualControl.Instance && !ExperimentVisualControl.Instance.ShouldShowVisuals()) return;
+        if (!levelUpEffectPrefab || !Camera.main) return;
+        var effect = Instantiate(levelUpEffectPrefab, Camera.main.transform);
+        effect.transform.localPosition = Vector3.up * playerFeetOffset;
+        effect.transform.localRotation = Quaternion.identity;
+        Destroy(effect, 6f);
     }
 
-    private void ApplyUpgradeEffect(UpgradeOption upgrade)
+    public void ShowResult(bool victory)
     {
-        Debug.Log($"执行升级: {upgrade.id}");
-
-        SpawnVisualEffect();
-
-        var handler = PlayerUpgradeHandler.Instance;
-        if (handler == null)
+        var game = GameRoundManager.Instance;
+        if (!game) return;
+        var menu = Menu;
+        int waves = Mathf.Max(0, game.currentRoundIndex + (victory ? 1 : 0));
+        string title = victory ? "雪境守护成功" : game.SpawnFailed ? "未找到安全刷新点" : "冒险结束";
+        menu.Open(SnowMenu.Screen.Result, title,
+            $"完成 {waves} 波     /     击败 {game.TotalKills} 名雪人", pause: true);
+        if (victory)
         {
-            Debug.LogError("场景中找不到 PlayerUpgradeHandler，升级无法生效！");
-            return;
-        }
-
-        switch (upgrade.id)
-        {
-            case "HEAL": handler.UpgradeHeal(30f); break;
-            case "DAMAGE": handler.UpgradeDamage(0.25f); break;
-            case "SPEED": handler.UpgradeSpeed(0.2f); break;
-            case "SWORD": handler.UnlockSword(); break;
-            case "PET_MULTI": handler.UpgradePetMultishot(); break;
-            case "PET_RATE": handler.UpgradePetFireRate(0.25f); break;
-            case "PET_DMG": handler.UpgradePetDamage(0.3f); break;
-            default: Debug.LogWarning("未知的升级ID"); break;
-        }
-    }
-
-    private void SpawnVisualEffect()
-    {
-        // 播放语音 (心理暗示通常属于听觉干预，对照组一般保留，如果想关掉也可以加判断)
-        if (PlayerVoiceSystem.Instance != null)
-        {
-            PlayerVoiceSystem.Instance.PlayVoice("Level_Up");
-        }
-
-        // ⭐ 修改：核心视觉控制逻辑
-        // 如果是对照组 (ShouldShowVisuals 返回 false)，则直接 return，不生成光柱
-        if (ExperimentVisualControl.Instance != null && !ExperimentVisualControl.Instance.ShouldShowVisuals())
-        {
-            return;
-        }
-
-        if (levelUpEffectPrefab != null && playerCamera != null)
-        {
-            // 只有在实验组才会执行这里
-            GameObject effect = Instantiate(levelUpEffectPrefab, playerCamera);
-            effect.transform.localPosition = new Vector3(0, playerFeetOffset, 0);
-            effect.transform.localRotation = Quaternion.identity;
+            menu.Button("继续探索  |  前往城门", 0, 5, 672, 114, menu.Close, 41);
         }
         else
         {
-            Debug.LogWarning("LevelUpEffectPrefab 未赋值 或 找不到玩家相机！");
+            menu.Note(game.SpawnFailed ? "请重新开始或返回主菜单" : "整装再出发", 5);
         }
-    }
-
-    public void OnLeftButtonClicked()
-    {
-        if (currentLeftUpgrade != null) ApplyUpgradeEffect(currentLeftUpgrade);
-        GameRoundManager.Instance.FinishUpgrade();
-    }
-
-    public void OnRightButtonClicked()
-    {
-        if (currentRightUpgrade != null) ApplyUpgradeEffect(currentRightUpgrade);
-        GameRoundManager.Instance.FinishUpgrade();
+        menu.Button("再来一局", -237, -128, 442, 108, () => menu.Load(SceneManager.GetActiveScene().name));
+        menu.Button("返回主菜单", 237, -128, 442, 108, () => menu.Load("主菜单"));
     }
 }

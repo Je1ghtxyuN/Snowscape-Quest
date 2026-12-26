@@ -1,128 +1,62 @@
+using System;
 using UnityEngine;
 
 [RequireComponent(typeof(AudioSource))]
 public class FootstepAudioPlayer : MonoBehaviour
 {
     [SerializeField] private FootstepAudioData footstepAudioData;
-    [SerializeField] private float raycastDistance = 0.02f;
-    [SerializeField] private float footstepDistance = 2f; // ĞÂÔö£ºÒÆ¶¯¾àÀëãĞÖµ
-
-    private AudioSource audioSource;
-    private float lastFootstepTime = -1f;
-    private string currentSurfaceTag = "Default";
+    [SerializeField] private float raycastDistance = 0.2f;
+    [SerializeField] private float footstepDistance = 2f;
+    private AudioSource source;
     private Vector3 lastPosition;
-    private float distanceMoved;
+    private float distance, nextStep;
+    private bool left;
 
     private void Awake()
     {
-        audioSource = GetComponent<AudioSource>();
+        source = GetComponent<AudioSource>();
         lastPosition = transform.position;
     }
 
     private void Update()
     {
-        CheckGroundSurface();
-
-        // ÒÆ¶¯¾àÀë¼ì²â
-        distanceMoved += Vector3.Distance(transform.position, lastPosition);
+        Vector3 delta = transform.position - lastPosition;
         lastPosition = transform.position;
-
-        if (distanceMoved >= footstepDistance)
+        delta.y = 0f;
+        // å¹³ç§»é‡Œç¨‹é©±åŠ¨è½è„šã€‚æš‚åœã€ç¬ç§»æˆ–æ ¡å‡†ä¸ç´¯ç§¯æ­¥æ•°ã€‚
+        if (Time.timeScale <= 0f || delta.sqrMagnitude > 4f)
         {
-            PlayFootstep();
-            distanceMoved = 0f;
+            distance = 0f;
+            return;
         }
-    }
-
-    private void CheckGroundSurface()
-    {
-        RaycastHit hit;
-        if (Physics.Raycast(transform.position, Vector3.down, out hit, raycastDistance))
-        {
-            currentSurfaceTag = hit.collider.tag;
-            Debug.Log("¼ì²âµ½µØÃæ±êÇ©: " + currentSurfaceTag);
-        }
-        else
-        {
-            currentSurfaceTag = "Default";
-        }
+        distance += delta.magnitude;
+        if (distance < Mathf.Max(0.25f, footstepDistance)) return;
+        distance = 0f;
+        PlayFootstep();
     }
 
     public void PlayFootstep()
     {
-        if (footstepAudioData == null)
+        if (Time.timeScale <= 0f || Time.time < nextStep || !footstepAudioData ||
+            footstepAudioData.FootstepAudio == null) return;
+        // åŸæ¥æ¯å¸§æ¢æµ‹å¹¶æ‰“å°åœ°é¢æ ‡ç­¾ã€‚ç°åœ¨ä»…åœ¨ä¸€æ¬¡è½è„šæ—¶æ¢æµ‹ï¼Œç•¥æŠ¬é«˜èµ·ç‚¹é¿å…ç©¿å…¥é›ªé¢ã€‚
+        var origin = transform.position + Vector3.up * 0.28f + transform.right * (left ? -0.12f : 0.12f);
+        if (!Physics.Raycast(origin, Vector3.down, out var hit, 0.28f + Mathf.Max(0.15f, raycastDistance),
+            Physics.DefaultRaycastLayers & ~(1 << 7) & ~(1 << 11), QueryTriggerInteraction.Ignore)) return;
+        string surface = hit.collider.tag;
+        foreach (var step in footstepAudioData.FootstepAudio)
         {
-            Debug.LogError("FootstepAudioDataÎ´·ÖÅä£¡");
+            if (step == null || !string.Equals(step.Tag, surface, StringComparison.OrdinalIgnoreCase) ||
+                step.AudioClips == null || step.AudioClips.Count == 0) continue;
+            var clip = step.AudioClips[UnityEngine.Random.Range(0, step.AudioClips.Count)];
+            bool snow = surface == "snow";
+            if (clip) source.PlayOneShot(clip, snow ? 0.4f : 1f);
+            if (snow) Snowfall.Step(hit.point, hit.normal, transform.forward, left);
+            left = !left;
+            nextStep = Time.time + Mathf.Max(0.12f, step.Delay);
             return;
         }
-
-        FootstepAudio footstepAudio = FindFootstepAudio(currentSurfaceTag);
-
-        if (footstepAudio == null)
-        {
-            Debug.LogWarning($"ÕÒ²»µ½±êÇ©Îª '{currentSurfaceTag}' µÄ½Å²½ÉùÊı¾İ");
-            return;
-        }
-
-        if (footstepAudio.AudioClips == null || footstepAudio.AudioClips.Count == 0)
-        {
-            Debug.LogWarning($"±êÇ© '{currentSurfaceTag}' µÄAudioClipsÁĞ±íÎª¿Õ");
-            return;
-        }
-
-        if (lastFootstepTime >= 0 && Time.time - lastFootstepTime < footstepAudio.Delay)
-        {
-            // Debug.Log($"½Å²½ÉùÑÓ³ÙÖĞ..."); // ×¢ÊÍµô±ÜÃâË¢ÆÁ
-            return;
-        }
-
-        AudioClip clip = footstepAudio.AudioClips[Random.Range(0, footstepAudio.AudioClips.Count)];
-
-        // --- ĞŞ¸Ä¿ªÊ¼£º¼ì²â±êÇ©²¢µ÷ÕûÒôÁ¿ ---
-        float volumeScale = 1.0f; // Ä¬ÈÏÒôÁ¿Îª 1.0 (100%)
-
-        // Ê¹ÓÃ OrdinalIgnoreCase ºöÂÔ´óĞ¡Ğ´£¬ÕâÑù "snow", "Snow", "SNOW" ¶¼¿ÉÒÔÊ¶±ğ
-        if (currentSurfaceTag.Equals("Snow", System.StringComparison.OrdinalIgnoreCase))
-        {
-            volumeScale = 0.4f; // Èç¹ûÊÇÑ©µØ£¬ÒôÁ¿ÉèÎª 0.6
-        }
-        // Äã¿ÉÒÔÔÚÕâÀï¼ÌĞøÌí¼ÓÆäËû else if ...
-
-        // PlayOneShot µÄµÚ¶ş¸ö²ÎÊı¿ØÖÆÒôÁ¿ (0.0 - 1.0)
-        audioSource.PlayOneShot(clip, volumeScale);
-        // --- ĞŞ¸Ä½áÊø ---
-
-        lastFootstepTime = Time.time;
-        Debug.Log($"³É¹¦²¥·Å½Å²½Éù: {clip.name} (±êÇ©: {currentSurfaceTag}, ÒôÁ¿: {volumeScale})");
     }
 
-    private FootstepAudio FindFootstepAudio(string tag)
-    {
-        if (footstepAudioData.FootstepAudio == null)
-        {
-            Debug.LogError("FootstepAudioÁĞ±íÎ´³õÊ¼»¯");
-            return null;
-        }
-
-        foreach (var footstep in footstepAudioData.FootstepAudio)
-        {
-            if (footstep.Tag.Equals(tag, System.StringComparison.OrdinalIgnoreCase))
-            {
-                return footstep;
-            }
-        }
-        return null;
-    }
-
-    private void OnDrawGizmos()
-    {
-        Gizmos.color = Color.red;
-        Gizmos.DrawLine(transform.position, transform.position + Vector3.down * raycastDistance);
-    }
-
-    // ¶¯»­ÊÂ¼şµ÷ÓÃµÄ·½·¨
-    public void OnFootstepEvent()
-    {
-        PlayFootstep();
-    }
+    public void OnFootstepEvent() => PlayFootstep();
 }

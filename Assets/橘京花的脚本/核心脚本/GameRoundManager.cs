@@ -1,225 +1,233 @@
-﻿using UnityEngine;
-using System.Collections;
+using System;
 using System.Collections.Generic;
+using UnityEngine;
 
 public class GameRoundManager : MonoBehaviour
 {
     public static GameRoundManager Instance { get; private set; }
 
-    [System.Serializable]
+    [Serializable]
     public struct RoundData
     {
         public string roundName;
         public int enemyCount;
     }
 
-    [Header("引用设置")]
+    [Header("场景引用")]
     public AdvancedSnowmanManager spawner;
     public UpgradeUIManager upgradeUI;
     public GameInfoUI gameInfoUI;
     public GameObject startWall;
-
-    [Header("难度优化")]
-    [Tooltip("每回合额外生成的雪人数量，让玩家更容易凑齐击杀数，不用找最后一只。")]
-    public int extraSpawnCount = 2;
-
-    // 运行时数据
-    private List<RoundData> currentRoundsConfig;
-    private bool isEndlessMode = false;
-
-    [Header("状态监控 (只读)")]
+    [Range(0, 5)] public int extraSpawnCount = 2;
+    [Min(0f)] public float tutorialDuration = 43f;
+    [Tooltip("0 为每局随机，非零可重现升级池的随机序列。")]
+    public int upgradeSeed;
+    [Header("本局状态")]
     public int currentRoundIndex = -1;
-    [Tooltip("这里显示的是【剩余需要击杀】的数量，而不是场上存活的数量")]
-    public int enemiesAlive = 0;
-    public bool isGameComplete = false;
+    public int enemiesAlive;
+    public bool isGameComplete;
 
-    private enum GameState { Waiting, Spawning, Fighting, UpgradePhase, Victory }
-    private GameState currentState = GameState.Waiting;
+    private enum Phase { Waiting, Fighting, Choosing, Ended }
+    private Phase phase;
+    private UpgradeDeck deck;
+    private List<RoundData> rounds;
+    private List<RunUpgrade> choices = new List<RunUpgrade>();
+    private string roundTitle;
+    private int crystals;
+    private int lastChoiceFrame = -1;
+    private PlayerUpgradeHandler player;
 
-    // 缓存当前回合的名称，用于UI刷新
-    private string currentRoundNameDisplay;
+    public bool IsFighting => phase == Phase.Fighting;
+    public bool IsWaiting => phase == Phase.Waiting;
+    public bool IsChoosingUpgrade => phase == Phase.Choosing;
+    public bool HasEnded => phase == Phase.Ended;
+    public bool SpawnFailed { get; private set; }
+    public float IntroSecondsRemaining { get; private set; }
+    public DifficultyLevel Difficulty { get; private set; }
+    public int TotalKills { get; private set; }
+    public int RerollsRemaining { get; private set; } = 1;
+    public IReadOnlyList<RunUpgrade> Choices => choices;
+    public int RunSeed { get; private set; }
 
-    void Awake()
+    private void Awake()
     {
-        if (Instance == null) Instance = this;
-        else Destroy(gameObject);
+        if (Instance != null && Instance != this) { Destroy(this); return; }
+        Instance = this;
+        currentRoundIndex = -1;
+        enemiesAlive = 0;
+        isGameComplete = false;
+        IntroSecondsRemaining = Mathf.Max(0f, tutorialDuration);
+        RunSeed = upgradeSeed != 0 ? upgradeSeed : Guid.NewGuid().GetHashCode();
+        deck = new UpgradeDeck(RunSeed);
     }
 
-    void Start()
+    private void Start()
     {
-        if (spawner == null) spawner = FindObjectOfType<AdvancedSnowmanManager>();
-
-        // --- 从 GameSettings 读取配置 ---
-        if (GameSettings.Instance != null)
+        if (!spawner) spawner = FindObjectOfType<AdvancedSnowmanManager>();
+        if (!upgradeUI) upgradeUI = FindObjectOfType<UpgradeUIManager>(true);
+        if (!gameInfoUI) gameInfoUI = FindObjectOfType<GameInfoUI>(true);
+        player = PlayerUpgradeHandler.Instance;
+        var settings = GameSettings.Instance;
+        Difficulty = settings ? settings.currentDifficulty : DifficultyLevel.Endless;
+        if (Difficulty != DifficultyLevel.Endless)
         {
-            isEndlessMode = (GameSettings.Instance.currentDifficulty == DifficultyLevel.Endless);
-
-            if (!isEndlessMode)
-            {
-                currentRoundsConfig = GameSettings.Instance.GetRoundsForCurrentDifficulty();
-                Debug.Log($"🔵 已加载难度: {GameSettings.Instance.currentDifficulty}, 总回合数: {currentRoundsConfig.Count}");
-            }
-            else
-            {
-                Debug.Log("🟣 已启动无尽模式");
-            }
-        }
-        else
-        {
-            Debug.LogWarning("⚠️ 未找到 GameSettings，启用默认无尽模式测试");
-            isEndlessMode = true;
+            rounds = settings.GetRoundsForCurrentDifficulty();
+            if (rounds == null || rounds.Count == 0)
+                rounds = new List<RoundData> { new RoundData { enemyCount = 4 } };
         }
 
-        // 播放开场语音
-        if (PetVoiceSystem.Instance != null)
+        if (startWall) startWall.SetActive(true);
+        if (PetVoiceSystem.Instance && IntroSecondsRemaining > 0f)
         {
-            PetVoiceSystem.Instance.PlayVoice("Start", 1.0f);
+            PetVoiceSystem.Instance.PlayVoice("Start", 1f);
             PetVoiceSystem.Instance.PlayVoice("Tutorial_Move", 1.5f);
-            PetVoiceSystem.Instance.PlayVoice("Tutorial_Look", 1.0f);
+            PetVoiceSystem.Instance.PlayVoice("Tutorial_Look", 1f);
         }
-
-        StartCoroutine(WaitAndStartGameRoutine());
+        else IntroSecondsRemaining = 0f;
     }
 
-    private IEnumerator WaitAndStartGameRoutine()
+    private void Update()
     {
-        if (startWall != null) startWall.SetActive(true);
-
-        Debug.Log("⏳ 游戏流程：等待新手语音播放 (43秒)...");
-        yield return new WaitForSeconds(43.0f);
-
-        if (startWall != null)
-        {
-            startWall.SetActive(false);
-            Debug.Log("🔓 语音结束，空气墙已移除，玩家可自由移动。");
-        }
-
-        StartCoroutine(StartNextRoundRoutine());
+        if (!IsWaiting || Time.timeScale <= 0f) return;
+        IntroSecondsRemaining = Mathf.Max(0f, IntroSecondsRemaining - Time.deltaTime);
+        if (IntroSecondsRemaining <= 0f) BeginRound();
     }
 
-    private IEnumerator StartNextRoundRoutine()
+    public void SkipIntro()
     {
+        if (!IsWaiting) return;
+        IntroSecondsRemaining = 0f;
+        if (PetVoiceSystem.Instance) PetVoiceSystem.Instance.StopQueue();
+        BeginRound();
+    }
+
+    private void BeginRound()
+    {
+        if (HasEnded) return;
+        if (startWall) startWall.SetActive(false);
         currentRoundIndex++;
-
-        // 检查是否通关 (普通模式)
-        if (!isEndlessMode)
+        phase = Phase.Fighting;
+        if (Difficulty == DifficultyLevel.Endless)
         {
-            if (currentRoundIndex >= currentRoundsConfig.Count)
-            {
-                HandleVictory();
-                yield break;
-            }
-        }
-
-        currentState = GameState.Spawning;
-
-        // --- ⭐ 1. 计算本回合的目标数据 ---
-        int missionTargetCount = 0;
-
-        if (isEndlessMode)
-        {
-            currentRoundNameDisplay = $"wave {currentRoundIndex + 1} (endless)";
-
-            int baseCount = GameSettings.Instance ? GameSettings.Instance.endlessBaseEnemyCount : 5;
-            float factor = GameSettings.Instance ? GameSettings.Instance.endlessGrowthFactor : 1.5f;
-
-            missionTargetCount = Mathf.FloorToInt(baseCount + (currentRoundIndex * factor));
+            var settings = GameSettings.Instance;
+            int start = settings ? settings.endlessBaseEnemyCount : 4;
+            float growth = settings ? settings.endlessGrowthFactor : 2f;
+            enemiesAlive = Mathf.Clamp(Mathf.FloorToInt(start + currentRoundIndex * Mathf.Max(0f, growth)), 1, 60);
+            roundTitle = $"无尽 | 第 {currentRoundIndex + 1} 波";
         }
         else
         {
-            RoundData data = currentRoundsConfig[currentRoundIndex];
-            currentRoundNameDisplay = data.roundName;
-            missionTargetCount = data.enemyCount;
+            var data = rounds[currentRoundIndex];
+            enemiesAlive = Mathf.Max(1, data.enemyCount);
+            roundTitle = $"第 {currentRoundIndex + 1} / {rounds.Count} 波";
+            if (!string.IsNullOrWhiteSpace(data.roundName) && !int.TryParse(data.roundName, out _))
+                roundTitle += " | " + (data.roundName == "Tutorial" ? "初雪" : data.roundName);
         }
+        if (gameInfoUI) gameInfoUI.UpdateInfo(roundTitle, enemiesAlive);
+        // 必须先进入战斗状态，生成器可以在本次调用内报告配置或落点失败。
+        if (spawner) spawner.SpawnEnemies(enemiesAlive + Mathf.Clamp(extraSpawnCount, 0, 5));
+        else OnSpawnFailed();
+    }
 
-        // --- ⭐ 2. 设置游戏状态 ---
-        enemiesAlive = missionTargetCount;
-
-        // --- ⭐ 3. 执行生成 ---
-        int actualSpawnCount = missionTargetCount + extraSpawnCount;
-
-        UpdateUI(currentRoundNameDisplay);
-        Debug.Log($"⚔️ 开始回合: {currentRoundNameDisplay}, 任务目标: {missionTargetCount}, 实际生成: {actualSpawnCount}");
-
-        if (spawner != null)
-        {
-            spawner.SpawnEnemies(actualSpawnCount);
-        }
-
-        currentState = GameState.Fighting;
-        UpdateUI(currentRoundNameDisplay);
+    public void OnSpawnFailed()
+    {
+        if (!IsFighting) return;
+        SpawnFailed = true;
+        EndRun(false);
     }
 
     public void OnEnemyKilled()
     {
-        if (currentState != GameState.Fighting) return;
-
-        // 减少剩余需要击杀的数量
+        if (!IsFighting || enemiesAlive <= 0) return;
+        TotalKills++;
         enemiesAlive--;
-        if (enemiesAlive < 0) enemiesAlive = 0;
+        if (player) player.OnKill();
+        if (gameInfoUI) gameInfoUI.UpdateInfo(roundTitle, enemiesAlive);
+        if (enemiesAlive > 0) return;
 
-        // 刷新UI显示
-        if (gameInfoUI != null) gameInfoUI.UpdateInfo(currentRoundNameDisplay, enemiesAlive);
-
-        // 如果击杀数达标
-        if (enemiesAlive == 0)
+        if (Difficulty != DifficultyLevel.Endless && currentRoundIndex + 1 >= rounds.Count)
         {
-            EndRound();
+            EndRun(true);
+            return;
         }
+        phase = Phase.Choosing;
+        ClearCombat();
+        if (player) player.ExpireWaveBonuses();
+        if (upgradeUI && player)
+        {
+            choices = deck.Draw(player.CanOffer);
+            if (choices.Count > 0)
+            {
+                upgradeUI.ShowUpgradePanel();
+                return;
+            }
+        }
+        FinishUpgrade();
     }
 
-    private void EndRound()
+    public void OnCrystalCollected()
     {
-        Debug.Log("🟢 回合目标达成！结束回合。");
-        currentState = GameState.UpgradePhase;
+        if (!IsFighting) return;
+        if (++crystals % 4 == 0) RerollsRemaining = Mathf.Min(3, RerollsRemaining + 1);
+    }
 
-        if (spawner != null) spawner.ClearAllSnowmen();
+    public bool TryReroll()
+    {
+        if (!IsChoosingUpgrade || RerollsRemaining < 1 || !player || lastChoiceFrame == Time.frameCount) return false;
+        var draw = deck.Draw(player.CanOffer, choices);
+        if (!draw.Exists(c => !choices.Exists(previous => previous.Id == c.Id))) return false;
+        lastChoiceFrame = Time.frameCount;
+        choices = draw;
+        RerollsRemaining--;
+        return true;
+    }
 
-        // 检查是否还有下一回合
-        bool hasNextRound = isEndlessMode || (currentRoundIndex < currentRoundsConfig.Count - 1);
-
-        if (hasNextRound)
-        {
-
-
-            if (upgradeUI != null) upgradeUI.ShowUpgradePanel();
-            else FinishUpgrade();
-        }
-        else
-        {
-            HandleVictory();
-        }
+    public bool TryChooseUpgrade(int index)
+    {
+        if (!IsChoosingUpgrade || !player || index < 0 || index >= choices.Count ||
+            lastChoiceFrame == Time.frameCount) return false;
+        RunUpgrade choice = choices[index];
+        if (!player.Apply(choice)) return false;
+        lastChoiceFrame = Time.frameCount;
+        deck.Record(choice);
+        FinishUpgrade();
+        return true;
     }
 
     public void FinishUpgrade()
     {
-        if (upgradeUI != null) upgradeUI.HideUpgradePanel();
-        StartCoroutine(StartNextRoundRoutine());
+        if (!IsChoosingUpgrade) return;
+        choices.Clear();
+        if (upgradeUI) upgradeUI.HideUpgradePanel();
+        BeginRound();
     }
 
-    private void HandleVictory()
+    public void EndRun(bool victory)
     {
-        Debug.Log("🏆 游戏通关！");
-        currentState = GameState.Victory;
-        isGameComplete = true;
-
-        if (gameInfoUI != null) gameInfoUI.UpdateInfo("任务完成", 0);
-
-        if (PetVoiceSystem.Instance != null)
+        if (HasEnded) return;
+        phase = Phase.Ended;
+        isGameComplete = victory; // 城堡只对胜利者开放。
+        choices.Clear();
+        if (startWall) startWall.SetActive(false);
+        ClearCombat();
+        if (gameInfoUI) gameInfoUI.UpdateInfo(victory ? "城门已解锁" : "本局结束", enemiesAlive);
+        if (PetVoiceSystem.Instance)
         {
-            PetVoiceSystem.Instance.PlayVoice("Level_Complete", 1.0f);
+            PetVoiceSystem.Instance.StopQueue();
+            if (!SpawnFailed) PetVoiceSystem.Instance.PlayVoice(victory ? "Level_Complete" : "Game_Over");
         }
+        if (upgradeUI) upgradeUI.ShowResult(victory);
     }
 
-    private void UpdateUI(string roundName)
+    private void ClearCombat()
     {
-        if (gameInfoUI != null)
-        {
-            gameInfoUI.UpdateInfo(roundName, enemiesAlive);
-        }
+        if (spawner) spawner.ClearAllSnowmen();
+        // 时间即将暂停，清掉残留投射物，避免下一波恢复时造成伤害。
+        foreach (var ball in FindObjectsOfType<SnowballCollision>()) ball.Despawn();
+        foreach (var shot in FindObjectsOfType<PetProjectile>()) Destroy(shot.gameObject);
     }
 
-    void OnDestroy()
+    private void OnDestroy()
     {
         if (Instance == this) Instance = null;
     }

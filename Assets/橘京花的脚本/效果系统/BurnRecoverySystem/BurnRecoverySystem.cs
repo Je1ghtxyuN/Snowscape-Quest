@@ -7,6 +7,7 @@ public class BurnRecoverySystem : MonoBehaviour
 
     [Header("UI 生成设置")]
     public GameObject bodyUIPrefab;
+    private GameObject uiInstance;
     public Vector3 uiPositionOffset = new Vector3(-0.4f, -0.2f, 1.5f);
     public float uiScale = 0.002f;
 
@@ -75,6 +76,8 @@ public class BurnRecoverySystem : MonoBehaviour
 
     void Update()
     {
+        if (uiInstance && uiInstance.activeSelf == SnowMenu.BlocksGameplay)
+            uiInstance.SetActive(!SnowMenu.BlocksGameplay);
         // ⭐ 修改：对照组不执行任何材质 Lerp 更新
         if (ExperimentVisualControl.Instance != null && !ExperimentVisualControl.Instance.ShouldShowVisuals()) return;
 
@@ -165,12 +168,18 @@ public class BurnRecoverySystem : MonoBehaviour
         Camera mainCam = Camera.main;
         if (mainCam == null) return;
 
-        GameObject uiInstance = Instantiate(bodyUIPrefab, mainCam.transform);
+        uiInstance = Instantiate(bodyUIPrefab, mainCam.transform);
+        foreach (var graphic in uiInstance.GetComponentsInChildren<Graphic>(true))
+            graphic.raycastTarget = false;
+        uiInstance.SetActive(!SnowMenu.BlocksGameplay);
         uiInstance.transform.localPosition = uiPositionOffset;
         uiInstance.transform.localRotation = Quaternion.identity;
         uiInstance.transform.localScale = Vector3.one * uiScale;
 
         Transform fillTransform = FindDeepChild(uiInstance.transform, "Fill_Blue");
+        // The original prefab stores a second, screen-sized pixel offset on the image group.
+        if (fillTransform && fillTransform.parent != uiInstance.transform)
+            fillTransform.parent.localPosition = Vector3.zero;
         if (fillTransform != null) bodyFillImage = fillTransform.GetComponent<Image>();
         else
         {
@@ -178,8 +187,12 @@ public class BurnRecoverySystem : MonoBehaviour
             foreach (var img in images) if (img.type == Image.Type.Filled) { bodyFillImage = img; break; }
         }
 
-        // ⭐ 修改：如果是对照组，可能隐藏UI？这里暂且保留UI，只隐藏材质特效。
-        // 如果想隐藏UI，加一句: if(!ExperimentVisualControl.Instance.ShouldShowVisuals()) uiInstance.SetActive(false);
+    }
+
+    private void OnDestroy()
+    {
+        if (runtimeMaterial) Destroy(runtimeMaterial);
+        if (uiInstance) Destroy(uiInstance);
     }
 
     private Transform FindDeepChild(Transform parent, string name)

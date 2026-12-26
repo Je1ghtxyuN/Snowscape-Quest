@@ -1,112 +1,63 @@
-﻿using UnityEngine;
-using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
 
 public class WaterBuffSystem : MonoBehaviour
 {
-    [Header("设置")]
     public string waterTag = "water";
-    [Tooltip("离开水面后，护盾还能维持多久")]
     public float buffDuration = 20f;
-
-    [Header("组件引用")]
     public PlayerHealth playerHealth;
     public IceArmorVisuals armorVisuals;
+    private readonly HashSet<Collider> contacts = new HashSet<Collider>();
+    private float expires;
+    private bool protectedByWater;
 
-    private Coroutine disableCoroutine;
-
-    void Start()
+    private void Start()
     {
-        if (playerHealth == null) playerHealth = GetComponentInParent<PlayerHealth>();
-        if (armorVisuals == null) armorVisuals = GetComponentInParent<IceArmorVisuals>();
+        if (!playerHealth) playerHealth = GetComponentInParent<PlayerHealth>();
+        if (!armorVisuals) armorVisuals = GetComponentInParent<IceArmorVisuals>();
     }
 
     private void OnTriggerEnter(Collider other)
     {
-        if (other.CompareTag(waterTag))
+        if (!other.CompareTag(waterTag) || !contacts.Add(other)) return;
+        if (ExperimentVisualControl.Instance && !ExperimentVisualControl.Instance.ShouldEnableWaterEnvironment())
         {
-            HandleEnterWater();
+            contacts.Remove(other);
+            return;
         }
-    }
-
-    private void OnTriggerStay(Collider other)
-    {
-        if (other.CompareTag(waterTag))
-        {
-            if (disableCoroutine != null)
-            {
-                HandleEnterWater();
-            }
-        }
+        if (!playerHealth || protectedByWater) return;
+        protectedByWater = true;
+        playerHealth.SetShield(this, true, armorVisuals);
+        if (PlayerVoiceSystem.Instance && (!ExperimentVisualControl.Instance || ExperimentVisualControl.Instance.ShouldShowVisuals()))
+            PlayerVoiceSystem.Instance.PlayVoiceOnce("Ice_Armor");
     }
 
     private void OnTriggerExit(Collider other)
     {
-        if (other.CompareTag(waterTag))
-        {
-            HandleExitWater();
-        }
+        if (!contacts.Remove(other) || contacts.Count != 0) return;
+        expires = Time.time + buffDuration;
+        if (PlayerVoiceSystem.Instance) PlayerVoiceSystem.Instance.PlayVoiceOnce("Leave_Water");
     }
 
-    private void HandleEnterWater()
+    private void Update()
     {
-        if (disableCoroutine != null)
+        if (!protectedByWater) return;
+        if (contacts.Count > 0)
         {
-            StopCoroutine(disableCoroutine);
-            disableCoroutine = null;
+            contacts.RemoveWhere(IsGone);
+            if (contacts.Count == 0) expires = Time.time + buffDuration;
         }
-
-        // 1. 机制：开启护盾 (机制保留)
-        EnableShieldStatus(true);
-
-        // 2. 语音：进入水中的语音 (获得护甲)
-        // ⭐ 修改：对照组不播放“进入/获得”的积极语音
-        if (ExperimentVisualControl.Instance == null || ExperimentVisualControl.Instance.ShouldShowVisuals())
-        {
-            if (PlayerVoiceSystem.Instance != null)
-            {
-                PlayerVoiceSystem.Instance.PlayVoiceOnce("Ice_Armor");
-            }
-        }
-
-        // Debug.Log("🌊 接触水源...");
+        if (contacts.Count == 0 && Time.time >= expires) Release();
     }
 
-    private void HandleExitWater()
+    private static bool IsGone(Collider item) => !item || !item.enabled || !item.gameObject.activeInHierarchy;
+
+    private void Release()
     {
-        if (disableCoroutine == null)
-        {
-            disableCoroutine = StartCoroutine(DisableShieldCountdown());
-        }
+        if (protectedByWater && playerHealth) playerHealth.SetShield(this, false, armorVisuals);
+        protectedByWater = false;
+        contacts.Clear();
     }
 
-    private void EnableShieldStatus(bool isActive)
-    {
-        if (playerHealth != null) playerHealth.isInvincible = isActive;
-
-        // 视觉特效由 IceArmorVisuals 内部自己判断对照组，这里只管调用
-        if (armorVisuals != null)
-        {
-            if (isActive) armorVisuals.EnableArmor();
-            else armorVisuals.DisableArmor();
-        }
-    }
-
-    private IEnumerator DisableShieldCountdown()
-    {
-        Debug.Log($"⏳ 离开水源：护盾将在 {buffDuration} 秒后消失...");
-
-        // 3. 语音：离开水流
-        // ⭐ 需求：离开水的语音在对照组也要触发 (不做 ExperimentVisualControl 判断)
-        if (PlayerVoiceSystem.Instance != null)
-        {
-            PlayerVoiceSystem.Instance.PlayVoiceOnce("Leave_Water");
-        }
-
-        yield return new WaitForSeconds(buffDuration);
-
-        Debug.Log("🛡️ 冰霜护盾效果结束");
-        EnableShieldStatus(false);
-
-        disableCoroutine = null;
-    }
+    private void OnDisable() => Release();
 }

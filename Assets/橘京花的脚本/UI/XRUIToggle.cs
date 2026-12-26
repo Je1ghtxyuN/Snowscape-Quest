@@ -1,85 +1,46 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.XR.Interaction.Toolkit;
+using UnityEngine.SceneManagement;
 
 public class XRUIToggle : MonoBehaviour
 {
-    [Header("±ØÌî²ÎÊı")]
-    [SerializeField] private InputActionReference menuAction; // °ó¶¨²Ëµ¥¼ü
-    [SerializeField] private GameObject uiCanvas; // UIÔ¤ÖÆÌåÒıÓÃ
+    [SerializeField] private InputActionReference menuAction;
+    [SerializeField] private GameObject uiCanvas;
+    [SerializeField] private bool pauseGameWhenOpen = true;
+    private SnowMenu menu;
+    private bool enabledHere;
 
-    [Header("ÏÔÊ¾ÉèÖÃ")]
-    [SerializeField] private float displayDistance = 2f; // UIÏÔÊ¾¾àÀë
-    [SerializeField] private float heightOffset = -0.3f; // ¸ß¶ÈÆ«ÒÆ
-
-    [Header("ÓÎÏ·×´Ì¬")]
-    [SerializeField] private bool pauseGameWhenOpen = true; // ÊÇ·ñÔÚ´ò¿ª²Ëµ¥Ê±ÔİÍ£ÓÎÏ·
-
-    private Transform playerCamera;
-    private bool isUIVisible;
-    private float previousTimeScale; // ´æ´¢Ô­À´µÄÊ±¼äÁ÷ËÙ
-
-    void Start()
+    private void Start()
     {
-        playerCamera = Camera.main.transform;
-        menuAction.action.Enable();
-        menuAction.action.performed += ToggleUI;
-        menuAction.action.AddBinding("<XRController>{LeftHand}/menuButton");
-
-        // ³õÊ¼Òş²ØUI
-        uiCanvas.SetActive(false);
-        previousTimeScale = Time.timeScale; // ¼ÇÂ¼³õÊ¼Ê±¼äÁ÷ËÙ
-    }
-
-    private void ToggleUI(InputAction.CallbackContext ctx)
-    {
-        Debug.Log("´ò¿ª²Ëµ¥");
-        isUIVisible = !isUIVisible;
-        uiCanvas.SetActive(isUIVisible);
-
-        if (isUIVisible)
+        if (uiCanvas) uiCanvas.SetActive(false);
+        menu = SnowMenu.Get();
+        menu.PauseRequested = ShowPause;
+        // ä¿ç•™åœºæ™¯çš„å·¦æ‰‹ X ç»‘å®šï¼Œä¸åœ¨å¯ç”¨çš„å…±äº« Action ä¸ŠåŠ¨æ€å¢åŠ ç»‘å®šã€‚
+        menu.PauseAction = menuAction ? menuAction.action : null;
+        if (menu.PauseAction != null && !menu.PauseAction.enabled)
         {
-            // ¼ÆËãUIÎ»ÖÃ£ºÍæ¼ÒÇ°·½ + ¸ß¶ÈÆ«ÒÆ
-            Vector3 newPos = playerCamera.position +
-                            playerCamera.forward * displayDistance +
-                            Vector3.up * heightOffset;
-
-            uiCanvas.transform.position = newPos;
-
-            // ÈÃUIÊ¼ÖÕÃæÏòÍæ¼Ò
-            uiCanvas.transform.LookAt(playerCamera);
-            uiCanvas.transform.Rotate(0, 180f, 0); // ·­×ª±£Ö¤ÎÄ×ÖÕıÏò
-
-            // ÔİÍ£ÓÎÏ·Âß¼­
-            if (pauseGameWhenOpen)
-            {
-                previousTimeScale = Time.timeScale; // ±¸·İµ±Ç°Ê±¼äÁ÷ËÙ
-                Time.timeScale = 0f; // ÍêÈ«ÔİÍ£
-                //AudioListener.pause = true; // ÔİÍ£ÒôÆµ
-            }
-        }
-        else
-        {
-            // »Ö¸´ÓÎÏ·Âß¼­
-            if (pauseGameWhenOpen)
-            {
-                Time.timeScale = previousTimeScale; // »Ö¸´Ô­Ê±¼äÁ÷ËÙ
-                //AudioListener.pause = false; // »Ö¸´ÒôÆµ
-            }
+            menu.PauseAction.Enable();
+            enabledHere = true;
         }
     }
 
-    void OnDestroy()
+    private void ShowPause()
     {
-        // È·±£ÓÎÏ·×´Ì¬±»ÕıÈ·»Ö¸´
-        if (isUIVisible && pauseGameWhenOpen)
-        {
-            Time.timeScale = previousTimeScale;
-            //AudioListener.pause = false;
-        }
-
-        menuAction.action.performed -= ToggleUI;
+        var game = GameRoundManager.Instance;
+        if (game && (game.IsChoosingUpgrade || game.HasEnded && !game.isGameComplete)) return;
+        menu.Open(SnowMenu.Screen.Pause, "æš‚åœå†’é™©", "æ¡ä½é›ªçƒï¼ŒæŒ¥è‡‚æ¾æ‰‹æŠ•å‡º   /   è§£é”åæŒ‰ B åˆ‡æ¢å‰‘", menu.Close, pauseGameWhenOpen);
+        menu.Button("ç»§ç»­æ¸¸æˆ", 0, 7, 580, 112, menu.Close);
+        menu.Button("é‡æ–°å¼€å§‹", -237, -132, 442, 100, () =>
+            menu.Confirm("é‡æ–°å¼€å§‹ï¼Ÿ", () => menu.Load(SceneManager.GetActiveScene().name), ShowPause));
+        menu.Button("è¿”å›ä¸»èœå•", 237, -132, 442, 100, () =>
+            menu.Confirm("è¿”å›ä¸»èœå•ï¼Ÿ", () => menu.Load("ä¸»èœå•"), ShowPause));
     }
 
-
+    private void OnDestroy()
+    {
+        if (!menu) return;
+        if (enabledHere) menu.PauseAction?.Disable();
+        menu.PauseAction = null;
+        menu.PauseRequested = null;
+    }
 }

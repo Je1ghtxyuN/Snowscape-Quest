@@ -28,6 +28,8 @@ public class IceCrystalEffectSystem : MonoBehaviour
     public void CollectIceCrystal()
     {
         crystalCount++;
+        var game = GameRoundManager.Instance;
+        if (game) game.OnCrystalCollected();
 
         // 1. 播放声音 (保留)
         if (collectSound != null && audioSource != null)
@@ -51,13 +53,12 @@ public class IceCrystalEffectSystem : MonoBehaviour
         // 3. 玩家回血 (保留)
         if (playerHealth != null)
         {
-            playerHealth.Heal(healAmount);
+            var stats = PlayerUpgradeHandler.Instance;
+            playerHealth.Heal(healAmount + (stats ? 5f * stats.MagnetLevel : 0f));
         }
+        if (game && game.IsFighting && game.gameInfoUI)
+            game.gameInfoUI.Notify($"冰晶 {crystalCount}   |   可重抽 {game.RerollsRemaining} 次");
 
-        // 4. 触发语音 (保留)
-      
-
-        // 5. 触发烧伤恢复进度 (保留，BurnRecoverySystem内部会处理是否显示变化)
         if (BurnRecoverySystem.Instance != null)
         {
             BurnRecoverySystem.Instance.AddRecoveryProgress();

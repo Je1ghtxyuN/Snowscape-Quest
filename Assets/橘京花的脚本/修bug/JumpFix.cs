@@ -43,6 +43,12 @@ public class JumpFix : MonoBehaviour
     {
         // 1. 读取按键
         bool currentPress = IsJumpInputPressed();
+        // A 键也用于菜单确认，按住确认离开面板时不能把同一次输入传给跳跃。
+        if (SnowMenu.BlocksGameplay || Time.timeScale <= 0f)
+        {
+            m_LastButtonState = currentPress;
+            return;
+        }
 
         // 2. 更新调试状态 (请在 Inspector 观察这三个勾选框)
         _isPressed = currentPress;

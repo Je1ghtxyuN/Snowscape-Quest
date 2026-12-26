@@ -66,6 +66,19 @@ public class PetVoiceSystem : MonoBehaviour
     }
 
     // --- 核心播放接口 ---
+    public void StopQueue()
+    {
+        StopAllCoroutines();
+        voiceQueue.Clear();
+        isProcessingQueue = false;
+        audioSource.Stop();
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
+    }
+
     public void PlayVoice(string id, float delay = 0f)
     {
         voiceQueue.Enqueue(new QueuedVoice(id, delay));

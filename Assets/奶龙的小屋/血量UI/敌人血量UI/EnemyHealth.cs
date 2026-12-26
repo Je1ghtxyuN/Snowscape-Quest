@@ -1,180 +1,105 @@
-﻿using System.Collections;
-using System.Collections.Generic;
-using System.Diagnostics;
-using UnityEngine;
+﻿using UnityEngine;
 
-public class EnemyHealth : MonoBehaviour
+// 普通雪人和暴风雪人保留不同组件类型，避免旧武器一次命中两次扣血。
+public class EnemyHealth : SnowmanHealth { }
+
+public abstract class SnowmanHealth : MonoBehaviour
 {
-    [Header("Health Settings")]
+    [Header("血量")]
     [SerializeField] private float initialHealth = 100f;
-    // 血条UI预制体
     [SerializeField] private GameObject healthBarPrefab;
-
     [Header("死亡特效")]
-    // 粒子预制体
     [SerializeField] private GameObject explosionParticlePrefab;
-
-    [Header("声音特效")]
-    [SerializeField] private AudioClip deathSound; // 音效资源
-    private AudioSource audioSource; // 音频源组件
-
+    [SerializeField] private AudioClip deathSound;
     [Header("冰晶掉落")]
-    [SerializeField] private GameObject iceCrystalPrefab; // 冰晶预制体
-    [SerializeField] private float crystalDropChance = 0.7f; // 掉落概率
+    [SerializeField] private GameObject iceCrystalPrefab;
+    [SerializeField, Range(0f, 1f)] private float crystalDropChance = 0.7f;
 
-    // 死亡状态
-    private bool isDead = false;
+    private Health health;
+    private HealthUI bar;
+    private AdvancedEnemyAI ai;
+    private bool dead;
 
-    // 创建对象
-    private Health healthSystem;
-    private HealthUI healthUI;
-
-    private Animator animator;
-
-    // Animator animator = GameObject.GetComponent<Animator>;
-
-    void Start()
+    protected void Awake()
     {
-        // 初始化血量系统
-        healthSystem = new Health(initialHealth);
-
-        // 订阅死亡事件
-        healthSystem.OnDeath += Die;
-
-        animator = GetComponent<Animator>();
-
-        // 实例化血条UI
-        if (healthBarPrefab != null)
-        {
-            GameObject healthBarObj = Instantiate(
-                healthBarPrefab,
-                transform.position + new Vector3(0, 2f, 0),
-                Quaternion.identity
-            );
-
-            healthUI = healthBarObj.GetComponent<HealthUI>();
-            healthUI.Initialize(transform, healthSystem);
-        }
-
-        // 添加并获取音频源组件
-        audioSource = gameObject.AddComponent<AudioSource>();
-        audioSource.spatialBlend = 0f; // 2D空间音效
-        audioSource.rolloffMode = AudioRolloffMode.Logarithmic;
-
-        // 测试用：3秒后开始受到伤害
-        InvokeRepeating("ApplyTestDamage", 3f, 1f);
+        health = new Health(Mathf.Max(1f, initialHealth));
+        health.OnDeath += Die;
+        ai = GetComponent<AdvancedEnemyAI>();
     }
 
-    // 受伤测试
-    private void ApplyTestDamage()
+    protected void Start()
     {
-        //TakeDamage(50f);
-        //UnityEngine.Debug.Log("Enemy测试受到伤害");
+        if (!healthBarPrefab || dead) return;
+        var instance = Instantiate(healthBarPrefab, transform.position, Quaternion.identity);
+        // 保留世界缩放，随敌人禁用或销毁，清场无需扫描所有血条。
+        instance.transform.SetParent(transform, true);
+        if (instance.TryGetComponent(out bar)) bar.Initialize(transform, health);
     }
 
-    // 收到伤害的方法
+    internal void Warn(float progress)
+    {
+        if (bar) bar.SetWarning(progress);
+    }
+
     public void TakeDamage(float amount)
     {
-        if (isDead) return; // 已死亡不再响应伤害
-        healthSystem.TakeDamage(amount);
-        // 可添加伤害特效、音效等
+        if (!isActiveAndEnabled || dead || !(amount > 0f) || float.IsInfinity(amount) ||
+            Time.timeScale <= 0f || (ai && ai.isDead)) return;
+        var round = GameRoundManager.Instance;
+        if (ai && round && !round.IsFighting) return;
+        health.TakeDamage(amount);
     }
 
-    // 死亡处理（由OnDeath事件触发）
     private void Die()
     {
-        if (isDead) return;
-        isDead = true;
-
-        healthSystem.OnDeath -= Die;
-
-        // ⭐ 修改：移除分数调用，改为通知管理器
-        if (GameRoundManager.Instance != null)
+        if (dead) return;
+        dead = true;
+        health.OnDeath -= Die;
+        if (ai) ai.MarkAsDead();
+        if (TryGetComponent(out EnemyAI legacy) && legacy.enabled)
         {
-            //GameRoundManager.Instance.OnEnemyKilled();//普通雪人不计入
+            legacy.MarkAsDead();
+            legacy.StopAllCoroutines();
+            legacy.enabled = false;
+        }
+        if (TryGetComponent(out Collider shell)) shell.enabled = false;
+        if (TryGetComponent(out Rigidbody body))
+        {
+            body.collisionDetectionMode = CollisionDetectionMode.Discrete;
+            body.isKinematic = true;
         }
 
-        // 掉落逻辑修改：只负责生成，不负责控制移动
-        if (Random.value <= crystalDropChance && iceCrystalPrefab != null)
+        if (iceCrystalPrefab && Random.value < crystalDropChance)
         {
-            // 生成位置：在怪物的中心偏上一点
-            Vector3 spawnPos = transform.position + Vector3.up * 0.8f;
-            Instantiate(iceCrystalPrefab, spawnPos, Quaternion.identity);
-
-            if (PetVoiceSystem.Instance != null)
-            {
-                PetVoiceSystem.Instance.TryPlayFirstDropVoice();
-            }
+            Instantiate(iceCrystalPrefab, transform.position + Vector3.up * 0.8f, Quaternion.identity);
+            if (PetVoiceSystem.Instance) PetVoiceSystem.Instance.TryPlayFirstDropVoice();
         }
 
-        StartCoroutine(DeathRoutine());
-    }
-
-
-    // 死亡协程（处理动画和销毁）
-    private IEnumerator DeathRoutine()
-    {
-        // 1. 禁用碰撞体（显式判空）
-        Collider collider = GetComponent<Collider>();
-        if (collider != null)
+        if (explosionParticlePrefab && (!ExperimentVisualControl.Instance || ExperimentVisualControl.Instance.ShouldShowVisuals()))
         {
-            collider.enabled = false;
+            var effect = Instantiate(explosionParticlePrefab, transform.position, Quaternion.identity);
+            Destroy(effect, 2f);
         }
 
-        // 2. 触发所有视觉效果（动画/音效/粒子）
-        if (animator != null)
-            animator.SetTrigger("die");
-
-        if (deathSound != null && audioSource != null)
-            audioSource.PlayOneShot(deathSound);
-
-        GameObject explosion = null;
-        if (explosionParticlePrefab != null)
+        if (deathSound) Snowfall.PlayImpact(deathSound, transform.position, 0.7f);
+        if (TryGetComponent(out Animator animator) && animator.runtimeAnimatorController)
         {
-            explosion = Instantiate(explosionParticlePrefab, transform.position, Quaternion.identity);
-            Destroy(explosion, 2f); // 延长粒子生命周期
-        }
-
-        // 3. 立即销毁主物体(保留视觉效果继续播放）
-        if (healthUI != null)
-            Destroy(healthUI.gameObject);
-
-        // 隐藏物体但保留组件运行
-        if (TryGetComponent<Renderer>(out var renderer))
-        {
-            renderer.enabled = false;
-        }
-        foreach (Transform child in transform)
-            child.gameObject.SetActive(false);
-
-        // 4. 仅等待动画时长（不等待音效/粒子）
-        if (animator != null)
-        {
-            // 强制动画立即更新
-            animator.Update(0f);
-
-            yield return new WaitUntil(() =>
-                animator.GetCurrentAnimatorStateInfo(0).IsName("DeathState")
-            );
-
-            // 精确等待动画长度
-            yield return new WaitForSeconds(
-                animator.GetCurrentAnimatorStateInfo(0).length
-            );
+            // 从挥臂中也能直接进入死亡动画，避免永久等待不存在的 DeathState。
+            animator.Play(ai ? ai.dieAnimParam : "die", 0, 0f);
+            Destroy(gameObject, 1.9f);
         }
         else
         {
-            yield return new WaitForSeconds(0.3f); // 最小等待时间
+            gameObject.SetActive(false);
+            Destroy(gameObject);
         }
 
-        // 5. 最终销毁
-        Destroy(gameObject);
+        // 完成掉落/失活后再报告，最后一次击杀可能同步触发清场。
+        if (ai) ai.ReportDefeat();
     }
 
-    void OnDestroy()
+    protected void OnDestroy()
     {
-        // 安全取消事件订阅
-        if (healthSystem != null)
-            healthSystem.OnDeath -= Die;
+        if (health != null) health.OnDeath -= Die;
     }
 }

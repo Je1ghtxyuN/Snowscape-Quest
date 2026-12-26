@@ -24,14 +24,14 @@ public class IglooBuffSystem : MonoBehaviour
 
     private void OnTriggerEnter(Collider other)
     {
-        if (other.CompareTag("Player"))
+        if (other.GetComponentInParent<PlayerHealth>() is PlayerHealth hero)
         {
             if (Time.time < lastActivationTime + cooldownDuration) return;
 
-            if (playerHealth == null) playerHealth = other.GetComponent<PlayerHealth>();
-            if (armorVisuals == null) armorVisuals = other.GetComponentInChildren<IceArmorVisuals>();
+            playerHealth = hero;
+            if (armorVisuals == null) armorVisuals = hero.GetComponentInChildren<IceArmorVisuals>();
 
-            ActivateIglooBuff(other.transform);
+            ActivateIglooBuff(hero.transform);
         }
     }
 
@@ -45,11 +45,6 @@ public class IglooBuffSystem : MonoBehaviour
             if (icePillarPrefab != null)
             {
                 Instantiate(icePillarPrefab, playerTransform.position, Quaternion.identity);
-            }
-            // 开启冰霜护甲视觉
-            if (armorVisuals != null)
-            {
-                armorVisuals.EnableArmor();
             }
         }
 
@@ -73,15 +68,18 @@ public class IglooBuffSystem : MonoBehaviour
     {
         Debug.Log($"❄️ 冰屋庇护激活！无敌 {buffDuration} 秒");
 
-        if (playerHealth != null) playerHealth.isInvincible = true;
+        if (playerHealth) playerHealth.SetShield(this, true, armorVisuals);
 
         yield return new WaitForSeconds(buffDuration);
 
-        if (playerHealth != null) playerHealth.isInvincible = false;
+        if (playerHealth) playerHealth.SetShield(this, false, armorVisuals);
+        buffCoroutine = null;
+    }
 
-        // 关闭护甲
-        if (armorVisuals != null) armorVisuals.DisableArmor();
-
+    private void OnDisable()
+    {
+        if (buffCoroutine != null) StopCoroutine(buffCoroutine);
+        if (playerHealth) playerHealth.SetShield(this, false, armorVisuals);
         buffCoroutine = null;
     }
 }

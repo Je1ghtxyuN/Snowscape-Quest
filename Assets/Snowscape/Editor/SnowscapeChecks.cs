@@ -1,0 +1,422 @@
+using System;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.XR.Interaction.Toolkit.Interactors;
+using Object = UnityEngine.Object;
+
+/// <summary>SnowscapeChecks.Play runs only in batch mode. Do not pass -quit: the editor exits after the last check.</summary>
+[InitializeOnLoad]
+public static class SnowscapeChecks
+{
+    private const string Active = "Snowscape.BatchPlay";
+    private const string Main = "Assets/Scenes/SnowmanGame/主菜单.unity";
+    private const string Game = "Assets/Scenes/SnowmanGame/1.unity";
+    private static double deadline;
+    private static int step, frame, firstManager;
+    private static bool rerolled;
+    private static int waitingForRig;
+    private static string firstError;
+    private static int expectedKills;
+    private static float shotStarted;
+    private static PlayerHealth shotTarget;
+    private static HealthUI telegraph;
+    private static bool warned;
+
+    static SnowscapeChecks()
+    {
+        if (Application.isBatchMode && SessionState.GetBool(Active, false)) Attach();
+    }
+
+    private static void Require(bool value, string message)
+    {
+        if (!value) throw new InvalidOperationException(message);
+    }
+
+    [MenuItem("Tools/Snowscape/Validate assets and game rules")]
+    public static void Validate()
+    {
+        var paths = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
+        Require(paths.Contains(Main) && paths.Contains(Game), "Both game scenes must be enabled.");
+        var meshes = Resources.LoadAll<Mesh>("Snowscape/Frostfolk");
+        Require(meshes.Length == 19 && meshes.Any(m => m.name == "Snowball"), $"Mesh count: {meshes.Length}");
+        foreach (var mesh in meshes)
+        {
+            Require(mesh.vertexCount > 10 && mesh.bounds.size.sqrMagnitude > 0f, mesh.name);
+            Require(mesh.name == "Snowball" || mesh.bindposeCount == Snowscape.Models.SnowmanRig.Joints.Length,
+                "Invalid bind poses on " + mesh.name);
+        }
+        var snow = Resources.Load<Material>("SnowscapeSnow");
+        Require(snow && snow.shader && snow.GetTexture("_BaseMap") && !ShaderUtil.ShaderHasError(snow.shader),
+            "Snowfall material, shader or atlas is missing.");
+        var terrain = Resources.Load<Material>("AlpineGround");
+        Require(terrain && terrain.shader && !ShaderUtil.ShaderHasError(terrain.shader) &&
+                terrain.GetTexture("_Snow") && terrain.GetTexture("_Cliff") && terrain.GetTexture("_Drift"),
+                "Terrain material, shader or maps missing.");
+        var surface = Resources.Load<Material>("Snowscape/FrostfolkSurface");
+        Require(surface && surface.GetTexture("_BaseMap") && surface.GetTexture("_BumpMap"), "Snowman maps missing.");
+        var firs = Resources.LoadAll<Mesh>("Snowscape/AlpineFir");
+        Require(firs.Length == 9 && firs.All(m => m.vertexCount > 10) && Resources.Load<Material>("Snowscape/FirSurface"),
+            "Missing pine mesh or material.");
+
+        for (int seed = 0; seed < 128; ++seed)
+        {
+            var deck = new UpgradeDeck(seed);
+            var replay = new UpgradeDeck(seed);
+            for (int i = 0; i < 64; ++i)
+            {
+                var draw = deck.Draw(_ => true);
+                var repeated = replay.Draw(_ => true);
+                Require(draw.Count == 3 && draw.Select(c => c.Id).Distinct().Count() == 3, "Duplicate or missing cards.");
+                Require(draw.All(c => c.Level <= c.MaxLevel), "Card above maximum level.");
+                Require(draw.Select(c => c.Id).SequenceEqual(repeated.Select(c => c.Id)), "Seed replay differs.");
+                Require(deck.Level("SWORD") > 0 || draw.All(c => c.Id != "RIPOSTE"), "Sword prerequisite missing.");
+                var upgraded = draw[i % draw.Count];
+                deck.Record(upgraded);
+                replay.Record(upgraded);
+            }
+            var fresh = new UpgradeDeck(seed);
+            var before = fresh.Draw(_ => true);
+            Require(!fresh.Draw(_ => true, before).Any(c => before.Any(b => b.Id == c.Id)), "Reroll repeated a card.");
+        }
+        var hp = new Health(100f);
+        int deaths = 0;
+        hp.OnDeath += () => deaths++;
+        hp.TakeDamage(-5f);
+        hp.TakeDamage(float.NaN);
+        hp.IncreaseMaxHealth(20f);
+        Require(hp.GetCurrentHealth() == 120f && hp.GetHealthPercentage() == 1f, "Health cap mismatch.");
+        hp.TakeDamage(120f);
+        hp.TakeDamage(20f);
+        hp.Heal(20f);
+        Require(hp.IsDead() && deaths == 1, "Terminal health or death notification failed.");
+        Debug.Log("[Snowscape] PASS assets, 8192 drafts, rerolls, health and death");
+    }
+
+    public static void Play()
+    {
+        Require(Application.isBatchMode, "Use batch mode for scene tests.");
+        Validate();
+        EditorSceneManager.OpenScene(Main);
+        SessionState.SetBool(Active, true);
+        Attach();
+    }
+
+    private static void Attach()
+    {
+        // Plug-ins can request an assembly reload on startup. Re-schedule from
+        // the new domain until the editor actually begins entering play mode.
+        double startAt = EditorApplication.timeSinceStartup + 4.0;
+        void StartPlay()
+        {
+            if (EditorApplication.timeSinceStartup < startAt || EditorApplication.isUpdating) return;
+            EditorApplication.update -= StartPlay;
+            if (!EditorApplication.isPlayingOrWillChangePlaymode) EditorApplication.EnterPlaymode();
+        }
+        EditorApplication.update += StartPlay;
+        deadline = EditorApplication.timeSinceStartup + 480;
+        EditorApplication.update -= Tick;
+        EditorApplication.update += Tick;
+        Application.logMessageReceived -= RecordError;
+        Application.logMessageReceived += RecordError;
+        Debug.Log("[Snowscape] play checks attached");
+    }
+
+    private static void RecordError(string message, string trace, LogType type)
+    {
+        if (type == LogType.Exception || type == LogType.Assert)
+            firstError ??= message + "\n" + trace;
+    }
+
+    private static void Tick()
+    {
+        try
+        {
+            if (EditorApplication.timeSinceStartup > deadline) throw new TimeoutException($"Play step {step} timed out");
+            if (EditorApplication.isPaused && EditorApplication.isPlaying)
+            {
+                Require(firstError == null, firstError);
+                EditorApplication.isPaused = false;
+            }
+            EditorApplication.QueuePlayerLoopUpdate();
+            if (!EditorApplication.isPlaying || !Application.isPlaying || Time.frameCount <= frame) return;
+            frame = Time.frameCount;
+            if (frame == 1) Debug.Log("[Snowscape] player loop started");
+            if (frame < 5) Application.runInBackground = true;
+            RunStep();
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"[Snowscape] FAIL at step {step}: {e}");
+            Finish(1);
+        }
+    }
+
+    private static void Advance()
+    {
+        Debug.Log($"[Snowscape] completed step {step}, frame {frame}");
+        step++;
+        frame += 2;
+    }
+
+    private static void RunStep()
+    {
+        var game = GameRoundManager.Instance;
+        switch (step)
+        {
+            case 0:
+                if (frame < 5 || !GameSettings.Instance) return;
+                var menu = Object.FindObjectOfType<MainMenuController>(true);
+                Require(menu && SnowMenu.Get().Page == SnowMenu.Screen.Home, "Home menu did not start.");
+                Capture("home");
+                menu.ShowDifficultyPanel();
+                Require(SnowMenu.Get().Page == SnowMenu.Screen.Difficulty, "Difficulty menu did not open.");
+                menu.SelectDifficultyAndStart((int)DifficultyLevel.Normal);
+                Advance();
+                break;
+            case 1:
+                if (!game || SceneManager.GetActiveScene().path != Game || !game.IsWaiting) return;
+                Require(game.spawner && game.upgradeUI && game.gameInfoUI && PlayerUpgradeHandler.Instance,
+                    "Missing scene references");
+                Require(game.Difficulty == DifficultyLevel.Normal && SnowMenu.Get().Page == SnowMenu.Screen.Guide,
+                    "Intro or difficulty did not survive load.");
+                var weather = Object.FindObjectOfType<Snowfall>();
+                Require(weather, "No snow controller in the game scene.");
+                if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+                    Require(weather.GetComponentsInChildren<ParticleSystem>().Length == 3, "Missing weather layers.");
+                firstManager = game.GetInstanceID();
+                Capture("guide");
+                expectedKills = GameSettings.Instance.normalRounds.Sum(w => w.enemyCount);
+                game.SkipIntro();
+                Require(game.IsFighting && game.currentRoundIndex == 0 && !game.startWall.activeSelf, "Intro did not end.");
+                Require(game.RerollsRemaining == 1, "Initial reroll missing.");
+                for (int i = 0; i < 4; ++i) game.OnCrystalCollected();
+                Require(game.RerollsRemaining == 2, "Crystal award missing.");
+                Advance();
+                break;
+            case 2:
+                Require(game && !game.SpawnFailed, "No valid spawn points in the live scene.");
+                if (game.IsChoosingUpgrade)
+                {
+                    Require(game.Choices.Count == 3 && Time.timeScale == 0f, "Choices or pause failed.");
+                    if (!rerolled)
+                    {
+                        Capture("upgrade");
+                        int left = game.RerollsRemaining;
+                        Require(game.TryReroll() && !game.TryReroll() && game.RerollsRemaining == left - 1, "Reroll is not atomic.");
+                        rerolled = true;
+                        game.upgradeUI.ShowUpgradePanel();
+                        return;
+                    }
+                    Require(game.TryChooseUpgrade(0) && !game.TryChooseUpgrade(0) && Time.timeScale > 0f,
+                        "Upgrade did not resume combat exactly once.");
+                    return;
+                }
+                if (game.HasEnded)
+                {
+                    Require(game.isGameComplete && game.TotalKills == expectedKills, "Victory or score incorrect.");
+                    Require(SnowMenu.Get().Page == SnowMenu.Screen.Result && Time.timeScale == 0f, "No victory menu.");
+                    Capture("victory");
+                    SnowMenu.Get().Close();
+                    Require(Time.timeScale > 0f, "Free exploration stayed paused.");
+                    SnowMenu.Get().Load("1");
+                    Advance();
+                    return;
+                }
+                var enemy = game.spawner.GetNearestEnemy(Camera.main.transform.position);
+                if (!enemy) return;
+                var rig = enemy.Find("Frostfolk");
+                // EditorApplication.update can fall between Instantiate and the first Start.
+                if (!rig && waitingForRig != enemy.GetInstanceID())
+                {
+                    waitingForRig = enemy.GetInstanceID();
+                    frame += 2;
+                    return;
+                }
+                Require(rig && rig.GetComponent<LODGroup>().lodCount == 3, "No model on active enemy.");
+                if (game.TotalKills == 0 && !shotTarget)
+                {
+                    // XRInputModalityManager disables the controller hierarchy when no hand is tracked.
+                    var thrower = Object.FindObjectOfType<SnowballThrower>(true);
+                    Require(thrower && thrower.snowballPrefab && thrower.gripAction && thrower.gripAction.action != null &&
+                        thrower.gripAction.action.bindings.Count > 0,
+                        "Missing thrower, prefab or grip action on the right controller.");
+                    Debug.Log($"[Snowscape] controller {thrower.name}, active = {thrower.isActiveAndEnabled}");
+                    var shot = Object.Instantiate(thrower.snowballPrefab);
+                    Require(shot.GetComponent<MeshFilter>().sharedMesh.name == "Snowball", "Snowball mesh missing.");
+                    var impact = shot.GetComponent<SnowballCollision>();
+                    impact.LaunchEnemy(10f);
+                    Require(impact.Parry() && !impact.Parry(), "Parry triggered twice.");
+                    Debug.Log($"[Snowscape] enemy at {enemy.position}, camera at {Camera.main.transform.position}");
+                    Capture("snowman", enemy);
+                    shotTarget = Object.FindObjectOfType<PlayerHealth>();
+                    telegraph = enemy.GetComponentInChildren<HealthUI>();
+                    Require(shotTarget && telegraph, "Missing player or enemy health UI.");
+                    PlaceAttacker(enemy);
+                    shotStarted = Time.time;
+                    return;
+                }
+                if (game.TotalKills == 0)
+                {
+                    if (!warned && telegraph && telegraph.transform.Find("Windup"))
+                    {
+                        warned = true;
+                        Debug.Log("[Snowscape] attack telegraphed");
+                    }
+                    if (shotTarget.CurrentHealth == shotTarget.MaxHealth)
+                    {
+                        Require(Time.time - shotStarted < 10f, $"No projectile hit. Warning = {warned}, attacker = {enemy.position}");
+                        return;
+                    }
+                    Require(warned, "Enemy hit without warning.");
+                    Debug.Log($"[Snowscape] PASS enemy aim and projectile impact, remaining HP {shotTarget.CurrentHealth}");
+                    TestGrip(Object.FindObjectOfType<SnowballThrower>(true));
+                }
+                if (game.TotalKills == 2) Capture("hud");
+                int before = game.TotalKills;
+                var health = enemy.GetComponent<SnowmanHealth>();
+                health.TakeDamage(1000f);
+                health.TakeDamage(1000f);
+                Require(game.TotalKills == before + 1, "Repeated death miscounted.");
+                break;
+            case 3:
+                if (!game || game.GetInstanceID() == firstManager) return;
+                Require(game.TotalKills == 0 && game.currentRoundIndex == -1 && game.IsWaiting && !game.HasEnded &&
+                    Object.FindObjectsOfType<ExperimentVisualControl>().Length == 1, "Run state leaked across reload.");
+                game.SkipIntro();
+                var hero = Object.FindObjectOfType<PlayerHealth>();
+                hero.SetShield(game, true, null);
+                hero.SetShield(game.spawner, true, null);
+                hero.SetShield(game, false, null);
+                hero.TakeDamage(1000f);
+                Require(hero.CurrentHealth == 100f && hero.IsProtected, "Overlapping shields failed.");
+                hero.SetShield(game.spawner, false, null);
+                hero.TakeDamage(1000f);
+                Require(hero.IsDead && game.HasEnded && !game.isGameComplete && !game.SpawnFailed, "Defeat did not terminate.");
+                Require(SnowMenu.Get().Page == SnowMenu.Screen.Result, "Missing defeat menu.");
+                SnowMenu.Get().Load("主菜单");
+                Advance();
+                break;
+            case 4:
+                if (SceneManager.GetActiveScene().path != Main) return;
+                Require(!game && Time.timeScale == 1f && SnowMenu.Get().Page == SnowMenu.Screen.Home,
+                    "Return to menu did not reset the game.");
+                Require(firstError == null, firstError);
+                Debug.Log("[Snowscape] PASS menu, intro, physical spawns, model, parry, upgrades, victory, reload, defeat and return");
+                Finish(0);
+                break;
+        }
+    }
+
+    // The editor is unfocused in batch mode. Exercise the same grab and release methods
+    // as the grip callbacks with the real prefab, without depending on a hardware event.
+    private static void TestGrip(SnowballThrower source)
+    {
+        var hand = new GameObject("Test hand");
+        hand.SetActive(false);
+        hand.transform.position = Camera.main.transform.position + Camera.main.transform.forward * .6f;
+        var grip = hand.AddComponent<SnowballThrower>();
+        grip.snowballPrefab = source.snowballPrefab;
+        try
+        {
+            hand.SetActive(true);
+            var direct = hand.GetComponent<XRDirectInteractor>();
+            Require(direct && direct.interactionManager && direct.isActiveAndEnabled && !SnowMenu.BlocksGameplay,
+                $"No active hand/manager or menu blocking input ({SnowMenu.Get().Page}).");
+            grip.BeginGrab();
+            grip.BeginGrab();
+            Require(direct.hasSelection && direct.interactablesSelected.Count == 1, "The grip did not select one ball.");
+            var ball = direct.interactablesSelected[0].transform.GetComponent<Rigidbody>();
+            Require(ball && !ball.detectCollisions, "Held ball can hit the player.");
+            grip.Release();
+            Require(!direct.hasSelection && !direct.isPerformingManualInteraction && ball && ball.detectCollisions &&
+                !ball.isKinematic && !ball.useGravity, "Ball did not transition from hand to free flight.");
+            ball.GetComponent<SnowballCollision>().Despawn();
+            Debug.Log("[Snowscape] PASS XR manual selection, duplicate grip and release");
+        }
+        finally
+        {
+            hand.SetActive(false);
+            Object.Destroy(hand);
+        }
+    }
+
+    // Move only the first live spawn to clear ground in front of a stationary test player.
+    // Perception, attack timing, projectile physics and damage all use normal runtime logic.
+    private static void PlaceAttacker(Transform enemy)
+    {
+        var view = Camera.main.transform;
+        var forward = Vector3.ProjectOnPlane(view.forward, Vector3.up).normalized;
+        var body = enemy.GetComponent<Rigidbody>();
+        var ai = enemy.GetComponent<AdvancedEnemyAI>();
+        int solids = 1 | (1 << 6);
+        foreach (float yaw in new[] { 0f, -21f, 21f, -36f, 36f })
+        {
+            var dir = Quaternion.AngleAxis(yaw, Vector3.up) * forward;
+            var from = view.position + dir * Mathf.Clamp(ai.attackRange * .72f, 3.9f, 5.4f);
+            if (!Physics.Raycast(from, Vector3.down, out var ground, 3f, solids, QueryTriggerInteraction.Ignore) ||
+                ground.normal.y < .85f || ground.distance < 1.1f || ground.collider.CompareTag("water")) continue;
+            var point = ground.point + Vector3.up * .08f;
+            if (Physics.Linecast(point + Vector3.up * 1.5f, view.position, solids, QueryTriggerInteraction.Ignore)) continue;
+            body.velocity = Vector3.zero;
+            body.position = point;
+            body.rotation = Quaternion.LookRotation(-dir);
+            Debug.Log($"[Snowscape] attack from {point}, range {ai.attackRange}, floor {ground.transform.name}");
+            return;
+        }
+        throw new InvalidOperationException("No clear test firing position.");
+    }
+
+    private static void Capture(string label, Transform enemy = null)
+    {
+        if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null ||
+            !Environment.GetCommandLineArgs().Contains("-snowCapture")) return;
+        var eye = Camera.main;
+        var previous = RenderTexture.active;
+        var previousTarget = eye.targetTexture;
+        var position = eye.transform.position;
+        var rotation = eye.transform.rotation;
+        int mask = eye.cullingMask;
+        float fov = eye.fieldOfView;
+        var rt = RenderTexture.GetTemporary(1440, 900, 24);
+        var texture = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
+        try
+        {
+            if (enemy)
+            {
+                var center = enemy.position + Vector3.up * 1.6f;
+                eye.transform.position = center + enemy.forward * 5f + enemy.right * 1.25f;
+                eye.transform.LookAt(center);
+                eye.cullingMask &= ~(1 << 5);
+            }
+            eye.fieldOfView = 55f;
+            eye.targetTexture = rt;
+            Canvas.ForceUpdateCanvases();
+            eye.Render();
+            RenderTexture.active = rt;
+            texture.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
+            texture.Apply();
+            System.IO.File.WriteAllBytes($"Logs/Snowscape-{label}.png", texture.EncodeToPNG());
+        }
+        finally
+        {
+            eye.transform.SetPositionAndRotation(position, rotation);
+            eye.fieldOfView = fov;
+            eye.cullingMask = mask;
+            eye.targetTexture = previousTarget;
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(rt);
+            Object.Destroy(texture);
+        }
+    }
+
+    private static void Finish(int code)
+    {
+        SessionState.EraseBool(Active);
+        EditorApplication.update -= Tick;
+        Application.logMessageReceived -= RecordError;
+        EditorApplication.Exit(code);
+    }
+}

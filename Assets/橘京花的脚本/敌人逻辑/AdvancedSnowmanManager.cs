@@ -9,7 +9,7 @@ public class AdvancedSnowmanManager : MonoBehaviour
     [Header("生成参数")]
     public float minDistanceFromPlayer = 8f;
     public float minDistanceBetweenSnowmen = 3f;
-    [Tooltip("生成高度偏移量")]
+    [Tooltip("从区域顶部再抬高多少米向下探测地面")]
     public float spawnHeightOffset = 2.0f;
 
     [Header("区域设置")]
@@ -33,213 +33,268 @@ public class AdvancedSnowmanManager : MonoBehaviour
 
     private AdvancedGameAreaManager areaManager;
     private Transform player;
-    private List<GameObject> currentSnowmen = new List<GameObject>();
+    private Camera view;
+    private readonly List<AdvancedEnemyAI> living = new List<AdvancedEnemyAI>();
+    private readonly List<GameObject> fading = new List<GameObject>();
+    private MaterialPropertyBlock colors;
+    private int pending, limit, failedBatches;
+    private float nextSpawn, nextWindup, pressure, nextRecovery;
+    private float radius, height;
+    private int groundMask;
 
-    void Awake()
+    public int LiveCount => living.Count;
+    internal float Damage { get; private set; }
+
+    private void Awake()
     {
+        colors = new MaterialPropertyBlock();
         areaManager = FindObjectOfType<AdvancedGameAreaManager>();
-        GameObject playerObj = GameObject.FindGameObjectWithTag("Player");
-        if (playerObj != null) player = playerObj.transform;
-
-        if (areaManager == null) Debug.LogError("❌ 未找到 AdvancedGameAreaManager！");
     }
 
     public void SpawnEnemies(int count)
     {
-        ClearDeadSnowmen();
-
-        if (player == null || areaManager == null) return;
-
-        List<Vector3> spawnPositions = GenerateValidSpawnPositions(count);
-
-        if (spawnPositions.Count == 0)
+        ClearAllSnowmen();
+        var round = GameRoundManager.Instance;
+        int index = round ? Mathf.Max(0, round.currentRoundIndex) : 0;
+        var difficulty = round ? round.Difficulty : DifficultyLevel.Normal;
+        switch (difficulty)
         {
-            Debug.LogWarning("⚠️ 未能生成任何有效的雪人位置。");
-            for (int i = 0; i < count; i++) GameRoundManager.Instance.OnEnemyKilled();
+            case DifficultyLevel.Easy:
+                pressure = 0f;
+                Damage = 8;
+                break;
+            case DifficultyLevel.Hard:
+                pressure = 0.8f + 0.2f * Mathf.Clamp01(index / 4f);
+                Damage = 15;
+                break;
+            case DifficultyLevel.Endless:
+                pressure = Mathf.Lerp(0.25f, 1f, index / 12f);
+                Damage = Mathf.Lerp(10, 16, index / 12f);
+                break;
+            default:
+                pressure = 0.4f + 0.2f * Mathf.Clamp01(index / 4f);
+                Damage = 12;
+                break;
+        }
+
+        limit = 3 + Mathf.RoundToInt(pressure * 3f);
+        pending = Mathf.Max(0, count);
+        view = Camera.main;
+        var health = FindObjectOfType<PlayerHealth>();
+        player = health ? health.transform : null;
+        if (!player)
+        {
+            var tagged = GameObject.FindGameObjectWithTag("Player");
+            if (tagged) player = tagged.transform;
+        }
+        if (areaManager) areaManager.UpdateAllAreaPoints();
+
+        // 回合开始时只排队，战斗期间分帧实例化。
+        if (!snowmanPrefab || !snowmanPrefab.TryGetComponent(out AdvancedEnemyAI ai) ||
+            !snowmanPrefab.TryGetComponent(out CapsuleCollider capsule) ||
+            !snowmanPrefab.GetComponent<SnowmanHealth>() || !areaManager || !player)
+        {
+            pending = 0;
+            Debug.LogWarning("无法生成雪人，请检查玩家、预制体及区域管理器。", this);
+            if (round) round.OnSpawnFailed();
             return;
         }
 
-        int missingCount = count - spawnPositions.Count;
-        for (int i = 0; i < missingCount; i++) GameRoundManager.Instance.OnEnemyKilled();
+        Vector3 scale = snowmanPrefab.transform.lossyScale;
+        radius = capsule.radius * Mathf.Max(scale.x, scale.z);
+        height = Mathf.Max(2f * radius, capsule.height * scale.y);
+        groundMask = ai.obstacleLayer | 1 | LayerMask.GetMask("Water");
+    }
 
-        foreach (Vector3 position in spawnPositions)
+    private void Update()
+    {
+        var round = GameRoundManager.Instance;
+        if (Time.timeScale <= 0f || (round && !round.IsFighting)) return;
+        for (int i = living.Count - 1; i >= 0; --i)
         {
-            GameObject snowman = Instantiate(snowmanPrefab, position, Quaternion.identity);
+            var enemy = living[i];
+            if (enemy && enemy.isActiveAndEnabled && !enemy.isDead) continue;
+            // 异常卸载不能冒充击杀，补回尚未完成的名额。
+            if (enemy) Destroy(enemy.gameObject);
+            living.RemoveAt(i);
+            pending++;
+        }
+        if (pending == 0 || living.Count >= limit || Time.time < nextSpawn) return;
 
-            // ⭐ 新增：生成后立即进行随机化外观处理
-            RandomizeSnowmanAppearance(snowman);
-
-            currentSnowmen.Add(snowman);
+        if (player && areaManager && snowmanPrefab && TryGetPosition(out var point))
+        {
+            var facing = Vector3.ProjectOnPlane(player.position - point, Vector3.up);
+            var snowman = Instantiate(snowmanPrefab, point, Quaternion.LookRotation(facing));
+            ApplyRandomAccessory(snowman, hatObjectName, hatChance, hatColors);
+            ApplyRandomAccessory(snowman, scarfObjectName, scarfChance, scarfColors);
+            var ai = snowman.GetComponent<AdvancedEnemyAI>();
+            ai.Initialize(this, player, areaManager, pressure);
+            living.Add(ai);
+            pending--;
+            failedBatches = 0;
+            nextSpawn = Time.time + Mathf.Lerp(1.7f, 0.95f, pressure);
+            return;
         }
 
-        Debug.Log($"✅ 本回合成功生成 {spawnPositions.Count} 个雪人");
+        nextSpawn = Time.time + 0.5f;
+        if (living.Count > 0 || ++failedBatches < 10) return;
+        pending = 0;
+        Debug.LogWarning("未找到安全的雪人出生点，请检查玩家、预制体及活动区域。", this);
+        if (round) round.OnSpawnFailed();
     }
 
-    // ⭐⭐ 核心功能：随机化外观 ⭐⭐
-    private void RandomizeSnowmanAppearance(GameObject snowman)
+    // 脱离战斗超过 15 秒且被遮挡或在视野后方，才允许重选落点，保留血量和任务进度。
+    internal bool TryRecover(Vector3 position, out Vector3 point)
     {
-        // 1. 处理帽子
-        ApplyRandomAccessory(snowman, hatObjectName, hatChance, hatColors);
-
-        // 2. 处理围巾
-        ApplyRandomAccessory(snowman, scarfObjectName, scarfChance, scarfColors);
+        point = default;
+        if (!view || !player || !areaManager || Time.time < nextRecovery) return false;
+        var eye = view.transform;
+        var target = position + Vector3.up * 1.5f;
+        if ((target - eye.position).sqrMagnitude < 10f * 10f) return false;
+        if (Vector3.Dot(eye.forward, target - eye.position) > 0f &&
+            !Physics.Linecast(eye.position, target, groundMask, QueryTriggerInteraction.Ignore)) return false;
+        nextRecovery = Time.time + 3f;
+        return TryGetPosition(out point) && (point - player.position).sqrMagnitude <= 25f * 25f;
     }
 
-    private void ApplyRandomAccessory(GameObject snowman, string partName, float chance, Color[] colors)
+    private bool TryGetPosition(out Vector3 best)
     {
-        // 递归查找子物体，防止物体藏在层级深处
-        Transform partTrans = FindDeepChild(snowman.transform, partName);
-
-        if (partTrans != null)
-        {
-            GameObject partObj = partTrans.gameObject;
-
-            // A. 随机决定是否有这个部位
-            bool hasPart = Random.value < chance;
-            partObj.SetActive(hasPart);
-
-            // B. 如果有，随机颜色
-            if (hasPart && colors.Length > 0)
-            {
-                Renderer rend = partObj.GetComponent<Renderer>();
-                if (rend != null)
-                {
-                    Color randomColor = colors[Random.Range(0, colors.Length)];
-
-                    // 使用 PropertyBlock 修改颜色，性能更好且不会导致材质球内存泄漏
-                    MaterialPropertyBlock propBlock = new MaterialPropertyBlock();
-                    rend.GetPropertyBlock(propBlock);
-
-                    // 自动尝试匹配常见的颜色属性名 (兼容 URP / Built-in / ShaderGraph)
-                    if (rend.material.HasProperty("_BaseColor"))
-                        propBlock.SetColor("_BaseColor", randomColor);
-                    else if (rend.material.HasProperty("_Color"))
-                        propBlock.SetColor("_Color", randomColor);
-
-                    rend.SetPropertyBlock(propBlock);
-                }
-            }
-        }
-        // else { Debug.LogWarning($"在雪人身上没找到名为 '{partName}' 的物体，请检查名称设置"); }
-    }
-
-    // 辅助工具：递归查找子物体
-    private Transform FindDeepChild(Transform parent, string name)
-    {
-        foreach (Transform child in parent)
-        {
-            if (child.name == name) return child;
-            Transform result = FindDeepChild(child, name);
-            if (result != null) return result;
-        }
-        return null;
-    }
-
-    private List<Vector3> GenerateValidSpawnPositions(int count)
-    {
-        List<Vector3> positions = new List<Vector3>();
-        int attempts = 0;
-        int maxAttempts = count * 20;
-
-        while (positions.Count < count && attempts < maxAttempts)
-        {
-            attempts++;
-            Vector3 randomPos = GetRandomPositionInAllowedAreas();
-            if (randomPos == Vector3.zero) continue;
-
-            if (IsValidSpawnPosition(randomPos, positions))
-            {
-                positions.Add(randomPos);
-            }
-        }
-        return positions;
-    }
-
-    private Vector3 GetRandomPositionInAllowedAreas()
-    {
-        List<AdvancedGameAreaManager.GameArea> availableAreas = new List<AdvancedGameAreaManager.GameArea>();
-        if (areaManager.gameAreas == null) return Vector3.zero;
-
+        best = default;
+        float bestCost = float.PositiveInfinity;
+        Vector3 origin = player.position;
         foreach (var area in areaManager.gameAreas)
         {
-            if (area.isActive)
+            if (!area.isActive || area.boundaryPoints.Count < 3 ||
+                (allowedAreas.Count > 0 && !allowedAreas.Contains(area.areaName))) continue;
+
+            // 玩家出生在多边形外。围绕最近边界采样，避免在整张地图上寻找最后一只。
+            Vector3 center = areaManager.ClampPointToArea(origin, area);
+            for (int i = 0; i < 32; ++i)
             {
-                if (allowedAreas.Count == 0 || allowedAreas.Contains(area.areaName))
-                    availableAreas.Add(area);
+                Vector2 disk = Random.insideUnitCircle * (i < 24 ? 23f : 45f);
+                var point = center + new Vector3(disk.x, 0, disk.y);
+                if (!areaManager.IsPointInArea(point, area)) continue;
+                var delta = point - origin;
+                delta.y = 0;
+                float distance = delta.magnitude;
+                if (distance < Mathf.Max(4f, minDistanceFromPlayer)) continue;
+
+                // 优先满足原场景的 20m 分散距离；狭窄地形允许缩短，绝不重叠。
+                float spacing = Mathf.Max(2f * radius + 1f, minDistanceBetweenSnowmen);
+                float nearest = spacing;
+                foreach (var other in living)
+                {
+                    Vector3 separation = other.transform.position - point;
+                    separation.y = 0;
+                    nearest = Mathf.Min(nearest, separation.magnitude);
+                }
+                if (nearest < Mathf.Min(5f, spacing)) continue;
+                float cost = distance + 0.8f * (spacing - nearest);
+                if (view && Vector3.Dot(view.transform.forward, delta) < 0f) cost += 8f;
+                if (cost >= bestCost) continue;
+
+                float top = area.maxY + Mathf.Max(0.5f, spawnHeightOffset);
+                point.y = top;
+                if (!Physics.Raycast(point, Vector3.down, out var ground, top - area.minY,
+                    groundMask, QueryTriggerInteraction.Ignore)) continue;
+                if (ground.normal.y < 0.84f || ground.rigidbody ||
+                    (!ground.collider.CompareTag("snow") && !ground.collider.CompareTag("rock") &&
+                     !ground.collider.CompareTag("Untagged"))) continue;
+
+                point = ground.point + Vector3.up * 0.16f;
+                if (Physics.CheckCapsule(point + Vector3.up * radius,
+                    point + Vector3.up * (height - radius), radius, groundMask, QueryTriggerInteraction.Ignore)) continue;
+                if (Physics.Linecast(point + Vector3.up * 1.4f, origin + Vector3.up, groundMask,
+                    QueryTriggerInteraction.Ignore)) cost += 16f;
+                if (cost >= bestCost) continue;
+                best = point;
+                bestCost = cost;
             }
         }
-
-        if (availableAreas.Count == 0) return Vector3.zero;
-
-        AdvancedGameAreaManager.GameArea selectedArea = availableAreas[Random.Range(0, availableAreas.Count)];
-        return GetRandomPointInArea(selectedArea);
+        return bestCost < float.PositiveInfinity;
     }
 
-    private Vector3 GetRandomPointInArea(AdvancedGameAreaManager.GameArea area)
+    internal bool TryBeginThrow(Vector3 position)
     {
-        List<Vector3> polygon = area.GetBoundaryPoints();
-        if (polygon.Count < 3) return Vector3.zero;
-
-        Vector3 min = polygon[0];
-        Vector3 max = polygon[0];
-        foreach (Vector3 point in polygon)
-        {
-            min = Vector3.Min(min, point);
-            max = Vector3.Max(max, point);
-        }
-
-        Vector3 randomPoint;
-        int attempts = 0;
-        bool isValid = false;
-
-        do
-        {
-            randomPoint = new Vector3(
-                Random.Range(min.x, max.x),
-                spawnHeightOffset,
-                Random.Range(min.z, max.z)
-            );
-            attempts++;
-            if (areaManager.IsPointInArea(randomPoint, area)) isValid = true;
-        }
-        while (!isValid && attempts < 50);
-
-        return isValid ? randomPoint : Vector3.zero;
-    }
-
-    private bool IsValidSpawnPosition(Vector3 position, List<Vector3> existingPositions)
-    {
-        Vector3 flatPos = new Vector3(position.x, 0, position.z);
-        Vector3 flatPlayerPos = new Vector3(player.position.x, 0, player.position.z);
-
-        if (Vector3.Distance(flatPos, flatPlayerPos) < minDistanceFromPlayer) return false;
-
-        foreach (Vector3 existingPos in existingPositions)
-        {
-            Vector3 flatExisting = new Vector3(existingPos.x, 0, existingPos.z);
-            if (Vector3.Distance(flatPos, flatExisting) < minDistanceBetweenSnowmen) return false;
-        }
+        if (Time.time < nextWindup) return false;
+        // 头显后方的敌人先走位，避免背后连续挨打。
+        if (view && Vector3.Dot(view.transform.forward, (position - view.transform.position).normalized) < 0.55f)
+            return false;
+        nextWindup = Time.time + Mathf.Lerp(2.25f, 1.18f, pressure);
         return true;
     }
 
-    private void ClearDeadSnowmen()
+    internal void Defeated(AdvancedEnemyAI enemy)
     {
-        for (int i = currentSnowmen.Count - 1; i >= 0; i--)
+        if (!living.Remove(enemy)) return;
+        for (int i = fading.Count - 1; i >= 0; --i)
+            if (!fading[i]) fading.RemoveAt(i);
+        fading.Add(enemy.gameObject);
+        var round = GameRoundManager.Instance;
+        if (round && round.IsFighting) round.OnEnemyKilled();
+    }
+
+    public Transform GetNearestEnemy(Vector3 from)
+    {
+        Transform nearest = null;
+        float best = float.PositiveInfinity;
+        foreach (var enemy in living)
         {
-            if (currentSnowmen[i] == null) currentSnowmen.RemoveAt(i);
+            if (!enemy || enemy.isDead || !enemy.isActiveAndEnabled) continue;
+            float distance = (enemy.transform.position - from).sqrMagnitude;
+            if (distance >= best) continue;
+            nearest = enemy.transform;
+            best = distance;
         }
+        return nearest;
     }
 
     public void ClearAllSnowmen()
     {
-        for (int i = currentSnowmen.Count - 1; i >= 0; i--)
+        pending = failedBatches = 0;
+        nextSpawn = nextWindup = nextRecovery = 0;
+        foreach (var enemy in living)
         {
-            if (currentSnowmen[i] != null)
-            {
-                Destroy(currentSnowmen[i]);
-            }
+            if (!enemy) continue;
+            enemy.gameObject.SetActive(false);
+            Destroy(enemy.gameObject);
         }
-        currentSnowmen.Clear();
-        Debug.Log("🧹 已清空所有雪人");
+        living.Clear();
+        foreach (var snowman in fading)
+        {
+            if (!snowman) continue;
+            snowman.SetActive(false);
+            Destroy(snowman);
+        }
+        fading.Clear();
+    }
+
+    private void ApplyRandomAccessory(GameObject snowman, string partName, float chance, Color[] palette)
+    {
+        Transform part = FindDeepChild(snowman.transform, partName);
+        if (!part) return;
+        bool visible = Random.value < chance;
+        part.gameObject.SetActive(visible);
+        if (!visible || palette == null || palette.Length == 0 ||
+            !part.TryGetComponent(out Renderer mesh) || !mesh.sharedMaterial) return;
+        Color tint = palette[Random.Range(0, palette.Length)];
+        // 旧场景保留纯 RGB 调色板。限制针织物的饱和度和明度，保留低饱和自定义配色。
+        Color.RGBToHSV(tint, out float hue, out float saturation, out float value);
+        if (saturation > 0.8f) tint = Color.HSVToRGB(hue, 0.68f, Mathf.Min(0.68f, value));
+        mesh.GetPropertyBlock(colors);
+        colors.SetColor(mesh.sharedMaterial.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", tint);
+        mesh.SetPropertyBlock(colors);
+    }
+
+    private Transform FindDeepChild(Transform parent, string name)
+    {
+        for (int i = 0; i < parent.childCount; ++i)
+        {
+            Transform child = parent.GetChild(i);
+            if (child.name == name) return child;
+            Transform result = FindDeepChild(child, name);
+            if (result) return result;
+        }
+        return null;
     }
 }

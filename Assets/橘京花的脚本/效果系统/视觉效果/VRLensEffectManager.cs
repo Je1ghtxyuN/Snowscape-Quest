@@ -73,7 +73,8 @@ public class VRLensEffectManager : MonoBehaviour
     void Update()
     {
         // ⭐ 修改：对照组强制关闭特效
-        if (ExperimentVisualControl.Instance != null && !ExperimentVisualControl.Instance.ShouldShowVisuals())
+        if (SnowMenu.BlocksGameplay ||
+            (ExperimentVisualControl.Instance != null && !ExperimentVisualControl.Instance.ShouldShowVisuals()))
         {
             if (effectQuad != null && effectQuad.activeSelf) effectQuad.SetActive(false);
             return;

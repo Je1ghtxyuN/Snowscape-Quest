@@ -1,207 +1,122 @@
-﻿using UnityEngine;
-using System.Collections;
+using UnityEngine;
 
 public class PetCombatSystem : MonoBehaviour
 {
-    [Header("基础战斗参数")]
     public float attackRange = 15f;
     public float baseDamage = 5f;
-    public float baseFireRate = 2f; // 基础射击间隔 (秒)
+    public float baseFireRate = 2f;
     public GameObject magicProjectilePrefab;
     public Transform firePoint;
-
-    [Header("散射与追踪设置")]
-    [Tooltip("多发子弹时的扇形角度")]
     public float spreadAngle = 30f;
-    [Tooltip("子弹飞行速度")]
     public float projectileSpeed = 12f;
-    [Tooltip("子弹追踪转向速度 (越大越灵敏，越小弧度越大)")]
     public float turnSpeed = 8f;
-
-    [Header("目标层级")]
     public LayerMask enemyLayer;
 
-    private float nextFireTime;
-    private Transform currentTarget;
+    public Collider Target { get; private set; }
+    private readonly Collider[] nearby = new Collider[24];
+    private float nextScan, nextFireTime;
+    private const int World = 1 | (1 << 6);
 
-    void Update()
+    private void Update()
     {
-        FindTarget();
-
-        if (currentTarget != null)
+        if (Time.timeScale <= 0f || !firePoint || !magicProjectilePrefab ||
+            (GameRoundManager.Instance && !GameRoundManager.Instance.IsFighting))
         {
-            // 小精灵面向敌人
-            Vector3 dir = (currentTarget.position - transform.position).normalized;
-            transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dir), 10f * Time.deltaTime);
-
-            if (Time.time >= nextFireTime)
-            {
-                Fire();
-            }
+            Target = null;
+            return;
         }
+
+        if (Time.time >= nextScan)
+        {
+            nextScan = Time.time + 0.18f;
+            FindTarget();
+        }
+        if (!Target || !Target.enabled || Time.time < nextFireTime) return;
+        Vector3 direction = Target.bounds.center - firePoint.position;
+        if (direction.sqrMagnitude < 0.0001f || Physics.Linecast(firePoint.position, Target.bounds.center,
+            World, QueryTriggerInteraction.Ignore)) return;
+
+        var stats = PlayerUpgradeHandler.Instance;
+        int count = stats ? Mathf.Clamp(stats.petProjectileCount, 1, 3) : 1;
+        float damage = baseDamage * (stats ? stats.PetDamage : 1f);
+        float rate = stats ? stats.PetRate : 1f;
+        nextFireTime = Time.time + Mathf.Max(0.25f, baseFireRate / Mathf.Max(0.1f, rate));
+
+        // 射向目标中心，不使用带有模型朝向补偿的精灵骨骼轴。
+        var aim = Quaternion.LookRotation(direction);
+        for (int i = 0; i < count; i++)
+        {
+            float angle = (i - (count - 1) * 0.5f) * spreadAngle;
+            var rotation = aim * Quaternion.Euler(0f, angle, 0f);
+            var ball = Instantiate(magicProjectilePrefab, firePoint.position, rotation);
+            if (!ball.TryGetComponent(out PetProjectile shot)) shot = ball.AddComponent<PetProjectile>();
+            shot.Initialize(Target, projectileSpeed, damage, turnSpeed, World | enemyLayer.value);
+        }
+        if (Random.value < 0.2f && PetVoiceSystem.Instance && !PetVoiceSystem.Instance.IsSpeaking)
+            PetVoiceSystem.Instance.PlayVoice("Attack");
     }
 
-    void FindTarget()
+    private void FindTarget()
     {
-        Collider[] hits = Physics.OverlapSphere(transform.position, attackRange, enemyLayer);
-        float minDst = float.MaxValue;
-        Transform bestTarget = null;
-
-        foreach (var hit in hits)
+        int count = Physics.OverlapSphereNonAlloc(firePoint.position, attackRange, nearby, enemyLayer,
+            QueryTriggerInteraction.Ignore);
+        float best = float.MaxValue;
+        Target = null;
+        for (int i = 0; i < count; i++)
         {
-            // 确保只锁定敌人
-            if (!hit.CompareTag("Enemy")) continue;
-
-            // 确保有视线 (不隔墙输出)
-            Vector3 dir = (hit.transform.position - transform.position).normalized;
-            float dst = Vector3.Distance(transform.position, hit.transform.position);
-
-            // 简单视线检查 (可选，如果想穿墙打可以去掉)
-            if (!Physics.Raycast(transform.position, dir, dst, LayerMask.GetMask("Default", "Ground")))
-            {
-                if (dst < minDst)
-                {
-                    minDst = dst;
-                    bestTarget = hit.transform;
-                }
-            }
+            var hit = nearby[i];
+            if (!hit || !hit.GetComponentInParent<SnowmanHealth>()) continue;
+            float distance = (hit.bounds.center - firePoint.position).sqrMagnitude;
+            if (distance >= best || Physics.Linecast(firePoint.position, hit.bounds.center, World,
+                QueryTriggerInteraction.Ignore)) continue;
+            best = distance;
+            Target = hit;
         }
-        currentTarget = bestTarget;
-    }
-
-    void Fire()
-    {
-        // 1. 获取升级数据
-        int count = 1;
-        float dmgMult = 1f;
-        float rateMult = 1f;
-
-        if (PlayerUpgradeHandler.Instance != null)
-        {
-            count = PlayerUpgradeHandler.Instance.petProjectileCount;
-            dmgMult = PlayerUpgradeHandler.Instance.petDamageMultiplier;
-            rateMult = PlayerUpgradeHandler.Instance.petFireRateMultiplier;
-        }
-
-        // 计算间隔
-        nextFireTime = Time.time + (baseFireRate / rateMult);
-
-        if (magicProjectilePrefab != null && firePoint != null)
-        {
-            // 2. 散射逻辑
-            if (count == 1)
-            {
-                // 单发：直接朝向敌人发射
-                SpawnHomingProjectile(firePoint.rotation, baseDamage * dmgMult);
-            }
-            else
-            {
-                // 多发：计算扇形
-                // 例如：3发，角度30 -> -15, 0, 15
-                float startAngle = -((count - 1) * spreadAngle) / 2f;
-
-                for (int i = 0; i < count; i++)
-                {
-                    float currentAngle = startAngle + (i * spreadAngle);
-                    // 初始朝向带有偏移
-                    Quaternion rotation = firePoint.rotation * Quaternion.Euler(0, currentAngle, 0);
-
-                    SpawnHomingProjectile(rotation, baseDamage * dmgMult);
-                }
-            }
-
-            // 语音
-            if (Random.value < 0.2f && PetVoiceSystem.Instance != null)
-            {
-                PetVoiceSystem.Instance.PlayVoice("Attack");
-            }
-        }
-    }
-
-    void SpawnHomingProjectile(Quaternion rotation, float damage)
-    {
-        GameObject bullet = Instantiate(magicProjectilePrefab, firePoint.position, rotation);
-
-        PetProjectile proj = bullet.GetComponent<PetProjectile>();
-        if (proj == null) proj = bullet.AddComponent<PetProjectile>();
-
-        // 初始化追踪导弹
-        // 传入 currentTarget，以及速度和转向参数
-        proj.Initialize(currentTarget, projectileSpeed, damage, turnSpeed);
     }
 }
 
-// ⭐ 修改后的子弹脚本：追踪导弹逻辑
 public class PetProjectile : MonoBehaviour
 {
-    private Transform target;
-    private float speed;
-    private float damage;
-    private float turnSpeed;
-    private Vector3 targetOffset; // 随机偏移，防止重叠
+    private Collider target;
+    private float speed, damage, turnSpeed;
+    private int mask;
 
-    public void Initialize(Transform t, float s, float d, float turn)
+    public void Initialize(Collider destination, float velocity, float amount, float turn, int hitMask)
     {
-        target = t;
-        speed = s;
-        damage = d;
+        target = destination;
+        speed = velocity;
+        damage = amount;
         turnSpeed = turn;
-
-        // 给每个子弹一个微小的随机目标偏移，让它们打在敌人身上不同的点
-        targetOffset = Random.insideUnitSphere * 0.5f;
-
-        Destroy(gameObject, 5f); // 5秒后自毁
+        mask = hitMask;
+        // 旧预制件的静态碰撞球会挡住玩家和其他投射物。移动由扫掠检测统一负责。
+        if (TryGetComponent(out Collider own)) own.enabled = false;
+        Destroy(gameObject, 5f);
     }
 
-    void Update()
+    private void Update()
     {
-        // 1. 始终向前飞
-        transform.Translate(Vector3.forward * speed * Time.deltaTime);
-
-        // 2. 追踪逻辑 (如果有目标)
-        if (target != null)
-        {
-            Vector3 targetPos = target.position + Vector3.up * 1.0f + targetOffset; // 瞄准中心偏上 + 随机偏移
-            Vector3 dirToTarget = (targetPos - transform.position).normalized;
-
-            // 平滑旋转向目标
-            Quaternion targetRotation = Quaternion.LookRotation(dirToTarget);
-            transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, turnSpeed * Time.deltaTime);
-        }
-
-        // 3. 碰撞检测 (射线检测防穿模)
-        if (Physics.Raycast(transform.position, transform.forward, out RaycastHit hit, speed * Time.deltaTime * 1.2f))
-        {
-            CheckHit(hit.collider.gameObject);
-        }
-    }
-
-    // Trigger检测作为保底
-    void OnTriggerEnter(Collider other)
-    {
-        CheckHit(other.gameObject);
-    }
-
-    void CheckHit(GameObject hitObj)
-    {
-        // 只处理敌人
-        if (hitObj.CompareTag("Enemy"))
-        {
-            var hp = hitObj.GetComponent<EnemyHealth>();
-            if (hp) hp.TakeDamage(damage);
-
-            var boss = hitObj.GetComponent<EnemyBaofeng>();
-            if (boss) boss.TakeDamage(damage);
-
-            // 击中特效(如果有)
-            // Instantiate(hitEffect, transform.position, ...);
-
-            Destroy(gameObject);
-        }
-        // 如果撞墙也销毁
-        else if (!hitObj.CompareTag("Player") && !hitObj.CompareTag("Bullet"))
+        if (Time.timeScale <= 0f) return;
+        if (!target || !target.enabled || !target.gameObject.activeInHierarchy)
         {
             Destroy(gameObject);
+            return;
         }
+        Vector3 dir = target.bounds.center - transform.position;
+        if (dir.sqrMagnitude > 0.001f)
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(dir),
+                turnSpeed * Mathf.Rad2Deg * Time.deltaTime);
+        float step = speed * Time.deltaTime;
+        if (Physics.SphereCast(transform.position, 0.055f, transform.forward, out var hit,
+            step, mask, QueryTriggerInteraction.Ignore))
+        {
+            if (hit.collider.GetComponentInParent<SnowmanHealth>() is SnowmanHealth enemy)
+            {
+                Snowfall.Impact(hit.point, hit.normal, false);
+                enemy.TakeDamage(damage);
+            }
+            Destroy(gameObject);
+            return;
+        }
+        transform.position += transform.forward * step;
     }
 }

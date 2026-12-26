@@ -1,69 +1,29 @@
-using System.Collections.Generic;
 using UnityEngine;
+using System.Collections.Generic;
 
 public class IceSword : MonoBehaviour
 {
-    [Header("武器参数")]
-    public float damage = 40f; // 剑的基础伤害（比雪球高）
+    public float damage = 40f;
+    private readonly Dictionary<int, float> hitUntil = new Dictionary<int, float>();
+    private void OnEnable() => hitUntil.Clear();
 
-    // 防止一帧内多次触发伤害
-    private List<GameObject> hitEnemies = new List<GameObject>();
-    private float resetHitTimer = 0.5f;
-
-    void OnEnable()
+    private void OnTriggerEnter(Collider other)
     {
-        hitEnemies.Clear();
-    }
-
-    void Update()
-    {
-        // 定时清空已攻击列表，允许再次攻击同一敌人
-        if (hitEnemies.Count > 0)
+        if (Time.timeScale <= 0f || SnowMenu.BlocksGameplay) return;
+        if (other.TryGetComponent(out SnowballCollision shot) && shot.Parry())
         {
-            resetHitTimer -= Time.deltaTime;
-            if (resetHitTimer <= 0)
-            {
-                hitEnemies.Clear();
-                resetHitTimer = 0.5f;
-            }
+            if (PlayerUpgradeHandler.Instance) PlayerUpgradeHandler.Instance.OnParry();
+            SnowballThrower.Pulse(0.36f, 0.06f);
+            return;
         }
-    }
-
-    // 必须确保剑模型上有 Collider，且 IsTrigger = true
-    void OnTriggerEnter(Collider other)
-    {
-        if (other.CompareTag("Enemy"))
-        {
-            // 防止短时间内重复伤害同一个敌人
-            if (hitEnemies.Contains(other.gameObject)) return;
-
-            // 获取升级后的伤害倍率
-            float multiplier = PlayerUpgradeHandler.Instance != null ? PlayerUpgradeHandler.Instance.damageMultiplier : 1f;
-            float finalDamage = damage * multiplier;
-
-            // 造成伤害
-            EnemyHealth enemyHealth = other.GetComponent<EnemyHealth>();
-            EnemyBaofeng enemyBaofeng = other.GetComponent<EnemyBaofeng>();
-
-            bool hitSuccess = false;
-
-            if (enemyHealth != null)
-            {
-                enemyHealth.TakeDamage(finalDamage);
-                hitSuccess = true;
-            }
-            else if (enemyBaofeng != null)
-            {
-                enemyBaofeng.TakeDamage(finalDamage);
-                hitSuccess = true;
-            }
-
-            if (hitSuccess)
-            {
-                Debug.Log($"寒冰剑击中敌人！造成 {finalDamage} 点伤害");
-                hitEnemies.Add(other.gameObject);
-                // 这里可以播放砍击音效
-            }
-        }
+        var target = other.GetComponentInParent<SnowmanHealth>();
+        if (!target) return;
+        int id = target.GetInstanceID();
+        if (hitUntil.TryGetValue(id, out float until) && until > Time.time) return;
+        hitUntil[id] = Time.time + 0.45f;
+        var stats = PlayerUpgradeHandler.Instance;
+        Snowfall.Impact(other.ClosestPoint(transform.position), -transform.forward, true);
+        SnowballThrower.Pulse(0.24f, 0.05f);
+        target.TakeDamage(damage * (stats ? stats.WeaponDamage : 1f));
     }
 }

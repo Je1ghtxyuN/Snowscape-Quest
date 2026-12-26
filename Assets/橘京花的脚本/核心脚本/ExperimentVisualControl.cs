@@ -21,10 +21,15 @@ public class ExperimentVisualControl : MonoBehaviour
 
     void Awake()
     {
-        if (Instance == null) Instance = this;
-        else Destroy(gameObject);
+        // 和 GameRoundManager 共用 GameManager。只让分组在当前场景生效，
+        // 否则重开时会保留已卸载场景的生成器、空气墙和升级面板引用。
+        if (Instance != null && Instance != this) { Destroy(this); return; }
+        Instance = this;
+    }
 
-        DontDestroyOnLoad(gameObject);
+    private void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
     }
 
     // --- 对外提供的判断接口 ---

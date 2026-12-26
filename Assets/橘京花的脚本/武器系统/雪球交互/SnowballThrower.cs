@@ -1,214 +1,176 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
-using System.Collections.Generic;
+using XR = UnityEngine.XR;
 
 [RequireComponent(typeof(XRDirectInteractor))]
+[DefaultExecutionOrder(-120)]
 public class SnowballThrower : MonoBehaviour
 {
-    [Header("必填参数")]
     public GameObject snowballPrefab;
     public InputActionReference gripAction;
-
-    [Header("生成位置")]
-    [Tooltip("相对于手柄坐标系的偏移量 (X=左右, Y=上下, Z=前后)")]
     [SerializeField] private Vector3 spawnOffset = new Vector3(0, -0.05f, 0.15f);
-
-    [Header("抛掷参数")]
     [SerializeField] private float throwForceMultiplier = 1.2f;
     [SerializeField] private float gravityScale = 0.5f;
-    [SerializeField] private int velocitySmoothingFrames = 10;
-
-    private XRDirectInteractor interactor;
-    private List<GameObject> activeSnowballs = new List<GameObject>();
-    private Queue<Vector3> velocityHistory = new Queue<Vector3>();
-    private Vector3 previousPosition;
-    private Vector3 smoothedVelocity;
-
+    [Range(2, 16)] [SerializeField] private int velocitySmoothingFrames = 10;
+    [Min(1f)] [SerializeField] private float maximumSpeed = 23f;
     public bool canThrow = true;
+
+    private XRDirectInteractor hand;
+    private XRGrabInteractable held;
+    private Rigidbody heldBody;
+    private Collider[] playerColliders;
+    private Transform origin;
+    private Vector3 lastHandPosition, velocity;
+    private bool discard, sampling;
+    private float lastGripTime = -1f;
+    private bool Ready => canThrow && Time.timeScale > 0f && !SnowMenu.BlocksGameplay &&
+        (!GameRoundManager.Instance || GameRoundManager.Instance.IsFighting || GameRoundManager.Instance.isGameComplete);
 
     private void Awake()
     {
-        interactor = GetComponent<XRDirectInteractor>();
-
-        if (gripAction != null && gripAction.action != null)
+        hand = GetComponent<XRDirectInteractor>();
+        // The original controller has no trigger for XRDirectInteractor. Set up a palm-sized
+        // probe before the interactor validates its collider configuration in Awake.
+        if (!TryGetComponent(out Collider _))
         {
-            gripAction.action.Enable();
-            gripAction.action.performed += OnGripPressed;
-            gripAction.action.canceled += OnGripReleased;
+            var volume = gameObject.AddComponent<SphereCollider>();
+            volume.isTrigger = true;
+            volume.radius = 0.065f / Mathf.Max(0.001f, Mathf.Abs(transform.lossyScale.x));
         }
-        else
-        {
-            Debug.LogError("Grip Action 未设置或无效!");
-        }
-
-        previousPosition = transform.position;
-
-        for (int i = 0; i < velocitySmoothingFrames; i++)
-        {
-            velocityHistory.Enqueue(Vector3.zero);
-        }
+        var player = GetComponentInParent<PlayerHealth>();
+        origin = player ? player.transform : null;
+        playerColliders = (origin ? origin : transform).GetComponentsInChildren<Collider>(true);
     }
 
-    private void Update()
+    private void OnEnable()
     {
-        if (Time.deltaTime <= Mathf.Epsilon || Time.timeScale == 0f) return;
-
-        Vector3 currentVelocity = (transform.position - previousPosition) / Time.deltaTime;
-        previousPosition = transform.position;
-
-        velocityHistory.Enqueue(currentVelocity);
-        if (velocityHistory.Count > velocitySmoothingFrames)
-        {
-            velocityHistory.Dequeue();
-        }
-
-        smoothedVelocity = CalculateSmoothedVelocity();
-
-        for (int i = activeSnowballs.Count - 1; i >= 0; i--)
-        {
-            if (activeSnowballs[i] == null)
-            {
-                activeSnowballs.RemoveAt(i);
-            }
-        }
+        if (!gripAction || gripAction.action == null) return;
+        gripAction.action.performed += OnGripPressed;
+        gripAction.action.canceled += OnGripReleased;
+        gripAction.action.Enable();
     }
 
-    private Vector3 CalculateSmoothedVelocity()
+    private void OnDisable()
     {
-        Vector3 sum = Vector3.zero;
-        int count = 0;
-        int framesToSkip = Mathf.FloorToInt(velocitySmoothingFrames * 0.1f);
-        int framesToUse = velocitySmoothingFrames - framesToSkip;
-
-        foreach (Vector3 velocity in velocityHistory)
-        {
-            if (count < framesToUse)
-            {
-                sum += velocity;
-                count++;
-            }
-        }
-        return count > 0 ? sum / count : Vector3.zero;
-    }
-
-    private void OnDestroy()
-    {
-        if (gripAction != null && gripAction.action != null)
+        if (gripAction && gripAction.action != null)
         {
             gripAction.action.performed -= OnGripPressed;
             gripAction.action.canceled -= OnGripReleased;
         }
-
-        //activeSnowballs.Clear();
-        //velocityHistory.Clear();
+        CancelHeld();
+        sampling = false;
     }
 
-    private void OnGripPressed(InputAction.CallbackContext context)
+    private void Update()
     {
-        if (Time.timeScale == 0f || !canThrow) return;
-
-        if (snowballPrefab != null)
+        if (!Ready)
         {
-            // ⭐ 修改点：使用 TransformPoint 将局部坐标转为世界坐标
-            // 这样你可以在 Inspector 里调整 X/Y/Z 偏移
-            Vector3 spawnPos = transform.TransformPoint(spawnOffset);
-
-            GameObject snowball = Instantiate(snowballPrefab, spawnPos, Quaternion.identity);
-            activeSnowballs.Add(snowball);
-
-            XRGrabInteractable grabInteractable = snowball.GetComponent<XRGrabInteractable>();
-            if (grabInteractable == null)
-            {
-                grabInteractable = snowball.AddComponent<XRGrabInteractable>();
-            }
-
-            grabInteractable.throwOnDetach = false;
-            grabInteractable.selectExited.AddListener((args) => OnSnowballReleased(args, snowball));
-
-            Rigidbody rb = snowball.GetComponent<Rigidbody>();
-            if (rb != null)
-            {
-                rb.isKinematic = false;
-                rb.useGravity = false;
-
-                Collider snowballCollider = snowball.GetComponent<Collider>();
-                if (snowballCollider != null)
-                {
-                    foreach (var controllerCollider in GetComponentsInChildren<Collider>())
-                    {
-                        Physics.IgnoreCollision(snowballCollider, controllerCollider, true);
-                    }
-                }
-            }
-
-            if (interactor != null)
-            {
-                interactor.StartManualInteraction(grabInteractable as IXRSelectInteractable);
-            }
+            CancelHeld();
+            sampling = false;
+            return;
         }
-    }
-
-    private void OnGripReleased(InputAction.CallbackContext context)
-    {
-        if (interactor != null && interactor.hasSelection)
+        // 在玩家根节点的局部坐标系中估速，过滤摇杆平移、瞬移及转向带来的假速度。
+        Vector3 position = origin ? origin.InverseTransformPoint(transform.position) : transform.position;
+        Vector3 delta = position - lastHandPosition;
+        lastHandPosition = position;
+        if (origin) delta = origin.TransformVector(delta);
+        float dt = Time.unscaledDeltaTime;
+        if (!sampling || dt < 0.0001f || dt > 0.1f || delta.sqrMagnitude > 0.25f)
+            velocity = Vector3.zero;
+        else
         {
-            interactor.EndManualInteraction();
+            float window = Mathf.Clamp(velocitySmoothingFrames, 2, 16) / 180f;
+            velocity = Vector3.Lerp(velocity, delta / dt, 1f - Mathf.Exp(-dt / window));
         }
+        sampling = true;
     }
 
-    private void OnSnowballReleased(SelectExitEventArgs args, GameObject snowball)
-    {
-        if (snowball == null) return;
+    private void OnGripPressed(InputAction.CallbackContext context) => BeginGrab();
+    private void OnGripReleased(InputAction.CallbackContext context) => Release();
 
-        Rigidbody rb = snowball.GetComponent<Rigidbody>();
-        if (rb != null)
+    public void BeginGrab()
+    {
+        if (!isActiveAndEnabled || !Ready || held || !snowballPrefab || !hand.isActiveAndEnabled || !hand.interactionManager ||
+            hand.hasSelection || hand.isPerformingManualInteraction || Time.time - lastGripTime < 0.16f) return;
+        lastGripTime = Time.time;
+        Vector3 offset = Vector3.ClampMagnitude(transform.TransformVector(spawnOffset), 0.22f);
+        var ball = Instantiate(snowballPrefab, transform.position + offset, transform.rotation);
+        if (!ball.TryGetComponent(out held) || !ball.TryGetComponent(out heldBody) ||
+            !ball.TryGetComponent(out SnowballCollision collision))
         {
-            if (float.IsNaN(smoothedVelocity.x) || float.IsInfinity(smoothedVelocity.x))
-            {
-                smoothedVelocity = Vector3.zero;
-            }
-
-            Vector3 throwVelocity = smoothedVelocity * throwForceMultiplier;
-            rb.velocity = throwVelocity;
-            rb.angularVelocity = Vector3.Cross(transform.forward, throwVelocity).normalized *
-                                throwVelocity.magnitude * 0.1f;
-
-            SnowballGravity snowballGravity = snowball.AddComponent<SnowballGravity>();
-            snowballGravity.gravityScale = gravityScale;
-
-            Collider snowballCollider = snowball.GetComponent<Collider>();
-            if (snowballCollider != null)
-            {
-                foreach (var controllerCollider in GetComponentsInChildren<Collider>())
-                {
-                    Physics.IgnoreCollision(snowballCollider, controllerCollider, false);
-                }
-            }
+            Destroy(ball);
+            return;
         }
-
-        activeSnowballs.Remove(snowball);
+        discard = false;
+        held.throwOnDetach = false;
+        heldBody.useGravity = false;
+        heldBody.detectCollisions = false;
+        collision.Hold();
+        held.selectExited.AddListener(Released);
+        hand.StartManualInteraction((IXRSelectInteractable)held);
+        if (!held || !held.isSelected) { CancelHeld(); return; }
+        Pulse(0.12f, 0.035f);
     }
-}
 
-public class SnowballGravity : MonoBehaviour
-{
-    public float gravityScale = 0.5f;
-    private Rigidbody rb;
-
-    void Start()
+    public void Release()
     {
-        rb = GetComponent<Rigidbody>();
+        if (!held) return;
+        discard = !Ready;
+        if (hand.isPerformingManualInteraction) hand.EndManualInteraction();
+        else CancelHeld();
+    }
+
+    public void CancelHeld()
+    {
+        if (!held) return;
+        discard = true;
+        if (hand && hand.isPerformingManualInteraction && hand.interactionManager) hand.EndManualInteraction();
+        if (held)
+        {
+            held.selectExited.RemoveListener(Released);
+            Destroy(held.gameObject);
+            held = null;
+        }
+        heldBody = null;
+        velocity = Vector3.zero;
+    }
+
+    private void Released(SelectExitEventArgs args)
+    {
+        if (!held) return;
+        var ball = held.gameObject;
+        var rb = heldBody;
+        held.selectExited.RemoveListener(Released);
+        held = null;
+        heldBody = null;
+        if (args.isCanceled || discard || !Ready || !rb)
+        {
+            Destroy(ball);
+            return;
+        }
+        var launch = Vector3.ClampMagnitude(velocity * throwForceMultiplier, maximumSpeed);
+        if (float.IsNaN(launch.sqrMagnitude) || float.IsInfinity(launch.sqrMagnitude)) launch = Vector3.zero;
+        rb.isKinematic = false;
+        rb.detectCollisions = true;
         rb.useGravity = false;
+        rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+        rb.velocity = launch;
+        rb.angularVelocity = Vector3.Cross(transform.forward, launch) * 0.4f;
+        var ballCollider = ball.GetComponent<Collider>();
+        if (ballCollider)
+            foreach (var item in playerColliders)
+                if (item && item.enabled && item.gameObject.activeInHierarchy) Physics.IgnoreCollision(ballCollider, item);
+        ball.GetComponent<SnowballCollision>().LaunchPlayer(gravityScale);
+        Pulse(Mathf.Lerp(0.08f, 0.28f, launch.magnitude / maximumSpeed), 0.045f);
     }
 
-    void FixedUpdate()
+    internal static void Pulse(float strength, float seconds)
     {
-        if (rb != null)
-        {
-            rb.AddForce(Physics.gravity * gravityScale, ForceMode.Acceleration);
-        }
+        var device = XR.InputDevices.GetDeviceAtXRNode(XR.XRNode.RightHand);
+        if (device.isValid && device.TryGetHapticCapabilities(out var info) && info.supportsImpulse)
+            device.SendHapticImpulse(0, strength, seconds);
     }
 }

@@ -1,5 +1,5 @@
 ﻿using UnityEngine;
-using System.Collections;
+
 
 [RequireComponent(typeof(Rigidbody))]
 [RequireComponent(typeof(Collider))]
@@ -7,7 +7,7 @@ public class AdvancedEnemyAI : MonoBehaviour
 {
     [Header("移动速度设置")]
     public float patrolSpeed = 2f; // 巡逻慢一点
-    public float chaseSpeed = 5f;  // ⭐ 新增：追逐快一点
+    public float chaseSpeed = 5f;
     public float rotationSpeed = 15f; // 转向速度
 
     [Header("巡逻设置 (随机游荡)")]
@@ -44,413 +44,319 @@ public class AdvancedEnemyAI : MonoBehaviour
     public string attackAnimParam = "Attack";
     public string dieAnimParam = "die";
 
-    // 状态标志
-    private bool isChasing = false;
-    private bool isAttacking = false;
-    public bool isDead = false;
-    private bool isWaiting = false;
-
-    // 内部变量
+    public bool isDead;
+    private AdvancedSnowmanManager owner;
+    private AdvancedGameAreaManager areas;
     private Transform player;
-    private float lastAttackTime;
-    private float lastSawPlayerTime;
-    private Vector3 spawnPosition;
-    private Vector3 currentPatrolTarget;
+    private Rigidbody body;
+    private Collider shell, playerBody;
+    private SnowmanHealth health;
+    private int worldMask;
+    private float pressure = 0.4f;
+    private Vector3 home, waypoint, lastSeen, aim, samplePosition;
+    private float nextScan, lastVisible, waitUntil, nextShot, releaseAt, windup;
+    private float checkAt, sidestepUntil, nextTurn, side;
+    private bool chasing, visible, charging, walking, waiting, swingStarted;
+    private float nextRecovery;
 
-    // 引用
-    private AdvancedGameAreaManager areaManager;
-    private Rigidbody rb;
-    private Collider myCollider;
-
-    // 防卡死变量
-    private Vector3 lastStuckCheckPos;
-    private float nextStuckCheckTime;
-    private float lastChangeDirectionTime;
-
-    void Start()
+    internal void Initialize(AdvancedSnowmanManager spawner, Transform target, AdvancedGameAreaManager map, float level)
     {
-        rb = GetComponent<Rigidbody>();
-        myCollider = GetComponent<Collider>();
-
-        rb.isKinematic = false;
-        rb.useGravity = true;
-        rb.constraints = RigidbodyConstraints.FreezeRotation;
-
-        if (animator == null) animator = GetComponent<Animator>();
-
-        areaManager = FindObjectOfType<AdvancedGameAreaManager>();
-
-        spawnPosition = transform.position;
-
-        lastStuckCheckPos = rb.position;
-        nextStuckCheckTime = Time.time + stuckCheckInterval;
-
-        StartCoroutine(RandomPatrolRoutine());
-    }
-
-    void FixedUpdate()
-    {
-        if (isDead) return;
-
-        // 1. 核心检测逻辑
-        DetectPlayerLogic();
-
-        CheckFallOutOfBounds();
-
-        // 2. 攻击时停止物理移动
-        if (isAttacking)
-        {
-            rb.velocity = new Vector3(0, rb.velocity.y, 0);
-            return;
-        }
-
-        // 3. ⭐ 追逐移动逻辑 (移到了 FixedUpdate 以保证速度稳定)
-        if (isChasing && player != null)
-        {
-            // 使用 chaseSpeed
-            MoveTowardsTarget(player.position, chaseSpeed);
-        }
-
-        // 4. 防卡死 (只在巡逻时检测，追逐时不干扰)
-        if (!isChasing && !isWaiting)
-        {
-            CheckIfStuck();
-        }
-    }
-
-    void Update()
-    {
-        if (isDead) return;
-
-        // 状态优先级：攻击 > 追逐
-        // Update 中只处理【转向】(FaceTarget)，保证画面流畅，不处理位移
-
-        // 1. 攻击状态
-        if (isAttacking)
-        {
-            if (player != null) FaceTarget(player.position);
-            return;
-        }
-
-        // 2. 追逐状态
-        if (isChasing && player != null)
-        {
-            FaceTarget(player.position);
-            // 注意：MoveTowardsTarget 已经移到了 FixedUpdate
-        }
-
-        // 3. 巡逻状态完全由协程控制
-    }
-
-    void CheckFallOutOfBounds()
-    {
-        if (transform.position.y < minimumY)
-        {
-            Debug.LogWarning($"雪人 {gameObject.name} 掉出地图 (Y={transform.position.y})，正在原地重置高度...");
-
-            // 1. 获取当前坐标
-            Vector3 resetPos = transform.position;
-
-            // 2. 只修改 Y 轴 (高度)
-            // 建议参考玩家的高度 + 10米，这样能保证肯定在地面上方
-            if (player != null)
-            {
-                resetPos.y = player.position.y + 10f;
-            }
-            else
-            {
-                // 找不到玩家时的保底高度 (假设地面是0)
-                resetPos.y = 10f;
-            }
-
-            // 3. 重置物理速度 (非常重要！否则它带着下坠速度重置，会瞬间再次穿模)
-            if (rb != null)
-            {
-                rb.velocity = Vector3.zero;
-                rb.angularVelocity = Vector3.zero;
-            }
-
-            // 4. 应用位置
-            transform.position = resetPos;
-        }
-    }
-
-    // --------------------------------------------------------------------------------
-    // 🔍 智能检测
-    // --------------------------------------------------------------------------------
-    void DetectPlayerLogic()
-    {
-        if (isDead) return;
-
-        if (!isChasing || player == null)
-        {
-            Collider[] hitColliders = Physics.OverlapSphere(transform.position, detectionRange, playerLayer);
-            if (hitColliders.Length > 0)
-            {
-                Transform potentialTarget = hitColliders[0].transform;
-                if (CheckLineOfSight(potentialTarget))
-                {
-                    StartChasing(potentialTarget);
-                }
-            }
-        }
-        else
-        {
-            float dist = Vector3.Distance(transform.position, player.position);
-            bool canSee = CheckLineOfSight(player);
-
-            if (canSee) lastSawPlayerTime = Time.time;
-
-            bool tooFar = dist > losePlayerRange;
-            bool memoryExpired = !canSee && (Time.time > lastSawPlayerTime + memoryDuration);
-
-            if (tooFar || memoryExpired)
-            {
-                StopChasing();
-            }
-            else
-            {
-                if (dist <= attackRange && canSee)
-                {
-                    if (Time.time >= lastAttackTime + attackCooldown)
-                        StartCoroutine(AttackPlayer());
-                }
-            }
-        }
-    }
-
-    void StartChasing(Transform target)
-    {
+        owner = spawner;
         player = target;
-        isChasing = true;
-        isWaiting = false;
-        lastSawPlayerTime = Time.time;
-        // 打断巡逻协程的等待，防止逻辑冲突
-        StopCoroutine("RandomPatrolRoutine");
-        StartCoroutine(RandomPatrolRoutine());
+        areas = map;
+        pressure = level;
+    }
 
-        if (PetVoiceSystem.Instance != null)
+    private void Start()
+    {
+        Snowscape.Models.SnowmanRig.Apply(gameObject);
+        body = GetComponent<Rigidbody>();
+        shell = GetComponent<Collider>();
+        health = GetComponent<SnowmanHealth>();
+        if (!animator) animator = GetComponent<Animator>();
+        if (!player)
         {
-            PetVoiceSystem.Instance.TryPlayEnemySpottedVoice();
+            var target = GameObject.FindGameObjectWithTag("Player");
+            if (target) player = target.transform;
         }
+        if (player) playerBody = player.GetComponent<Collider>();
+        if (!areas) areas = FindObjectOfType<AdvancedGameAreaManager>();
+
+        body.isKinematic = false;
+        body.useGravity = true;
+        body.constraints = RigidbodyConstraints.FreezeRotation;
+        body.interpolation = RigidbodyInterpolation.Interpolate;
+        body.collisionDetectionMode = CollisionDetectionMode.Continuous;
+        worldMask = obstacleLayer | 1; // 障碍层和默认层的空气墙
+        home = samplePosition = body.position;
+        side = Random.value < 0.5f ? -1f : 1f;
+        nextScan = Time.time + Random.Range(0f, 0.18f);
+        nextShot = Time.time + 1.8f;
+        nextRecovery = Time.time + 15f;
+        checkAt = Time.time + stuckCheckInterval;
+        PickWaypoint();
     }
 
-    void StopChasing()
-    {
-        isChasing = false;
-        player = null;
-        isWaiting = false;
-    }
+    private Vector3 TargetCenter => playerBody && playerBody.enabled
+        ? playerBody.bounds.center : player.position + Vector3.up;
 
-    bool CheckLineOfSight(Transform target)
+    private void FixedUpdate()
     {
-        Vector3 direction = (target.position - transform.position).normalized;
-        float distance = Vector3.Distance(transform.position, target.position);
-        return !Physics.Raycast(transform.position, direction, distance, obstacleLayer);
-    }
-
-    // --------------------------------------------------------------------------------
-    // 🎲 随机巡逻
-    // --------------------------------------------------------------------------------
-    IEnumerator RandomPatrolRoutine()
-    {
-        WaitForFixedUpdate waitFixed = new WaitForFixedUpdate();
-        SetNewRandomPatrolTarget();
-
-        while (true)
+        if (isDead) return;
+        var round = GameRoundManager.Instance;
+        if (!player || (owner && round && !round.IsFighting))
         {
-            if (isDead) yield break;
+            CancelThrow();
+            Move(Vector3.zero);
+            return;
+        }
 
-            // 只有在【完全闲置】时才执行巡逻移动
-            if (!isChasing && !isAttacking)
+        if (body.position.y < minimumY)
+        {
+            Relocate(home);
+            return;
+        }
+
+        if (charging)
+        {
+            Move(Vector3.zero);
+            Face(aim);
+            // 场景的 Attack 动画约 0.93 秒，挥臂在中段完成，后段收手。
+            if (!swingStarted && animator && Time.time >= releaseAt - 0.53f)
             {
-                float dist = Vector3.Distance(new Vector3(transform.position.x, 0, transform.position.z),
-                                              new Vector3(currentPatrolTarget.x, 0, currentPatrolTarget.z));
-
-                if (dist > 0.5f)
-                {
-                    FaceTarget(currentPatrolTarget);
-                    // ⭐ 这里使用 patrolSpeed
-                    MoveTowardsTarget(currentPatrolTarget, patrolSpeed);
-                }
-                else
-                {
-                    if (animator != null) animator.SetBool(walkAnimParam, false);
-
-                    if (!isWaiting)
-                    {
-                        isWaiting = true;
-                        float timer = 0f;
-                        while (timer < waitTime && isWaiting)
-                        {
-                            if (isChasing || isAttacking) { isWaiting = false; break; }
-                            timer += Time.deltaTime;
-                            yield return null;
-                        }
-
-                        if (isWaiting)
-                        {
-                            isWaiting = false;
-                            SetNewRandomPatrolTarget();
-                        }
-                    }
-                }
+                animator.Play(attackAnimParam, 0, 0f);
+                swingStarted = true;
             }
-            yield return waitFixed;
-        }
-    }
-
-    void SetNewRandomPatrolTarget()
-    {
-        Vector2 randomCircle = Random.insideUnitCircle * patrolRadius;
-        Vector3 potentialPos = spawnPosition + new Vector3(randomCircle.x, 0, randomCircle.y);
-
-        if (areaManager != null)
-        {
-            potentialPos = areaManager.ClampPointToNearestArea(potentialPos);
-        }
-        currentPatrolTarget = potentialPos;
-    }
-
-    void SwitchPatrolPoint(string reason)
-    {
-        if (Time.time < lastChangeDirectionTime + changeDirectionCooldown) return;
-
-        SetNewRandomPatrolTarget();
-        isWaiting = false;
-
-        lastChangeDirectionTime = Time.time;
-        lastStuckCheckPos = rb.position;
-        nextStuckCheckTime = Time.time + stuckCheckInterval;
-    }
-
-    // --------------------------------------------------------------------------------
-    // 移动与攻击
-    // --------------------------------------------------------------------------------
-
-    // ⭐ 修改：增加了 currentSpeed 参数，允许传入 patrolSpeed 或 chaseSpeed
-    private void MoveTowardsTarget(Vector3 targetPos, float currentSpeed)
-    {
-        // 追逐时不限制边界
-        if (!isChasing && areaManager != null)
-        {
-            targetPos = areaManager.ClampPointToNearestArea(targetPos);
-        }
-
-        if (animator != null) animator.SetBool(walkAnimParam, true);
-
-        // 使用传入的 speed
-        Vector3 newPos = Vector3.MoveTowards(rb.position, targetPos, currentSpeed * Time.fixedDeltaTime);
-        rb.MovePosition(newPos);
-    }
-
-    IEnumerator AttackPlayer()
-    {
-        if (isDead || isAttacking || player == null) yield break;
-
-        isAttacking = true;
-        lastAttackTime = Time.time;
-
-        if (animator != null) animator.SetBool(walkAnimParam, false);
-        if (animator != null) animator.Play(attackAnimParam, 0, 0f);
-
-        yield return new WaitForSeconds(0.3f);
-
-        if (player != null) FaceTarget(player.position);
-
-        if (snowballPrefab != null && firePoint != null && player != null)
-        {
-            GameObject snowball = Instantiate(snowballPrefab, firePoint.position, Quaternion.identity);
-
-            Collider snowballCollider = snowball.GetComponent<Collider>();
-            if (snowballCollider != null && myCollider != null)
-                Physics.IgnoreCollision(snowballCollider, myCollider);
-
-            Rigidbody snowballRb = snowball.GetComponent<Rigidbody>();
-            if (snowballRb != null)
+            if (health) health.Warn(1f - (releaseAt - Time.time) / windup);
+            if (Time.time >= releaseAt)
             {
-                Vector3 aimTarget = player.position + Vector3.up * 1.0f;
-                Vector3 finalVelocity = CalculateProjectileVelocity(aimTarget, firePoint.position, launchAngle);
-
-                snowballRb.velocity = finalVelocity;
-                snowballRb.angularVelocity = Random.insideUnitSphere * 10f;
-                Destroy(snowball, 5f);
+                CancelThrow();
+                Throw();
+                nextShot = Time.time + Mathf.Max(1f, attackCooldown) *
+                    Mathf.Lerp(1.55f, 0.95f, pressure) + Random.Range(0f, 0.45f);
+                side = -side;
             }
+            return;
         }
 
-        yield return new WaitForSeconds(attackCooldown - 0.3f);
-        isAttacking = false;
-    }
-
-    Vector3 CalculateProjectileVelocity(Vector3 target, Vector3 origin, float angle)
-    {
-        Vector3 dir = target - origin;
-        float h = dir.y;
-        dir.y = 0;
-        float dist = dir.magnitude;
-        float a = angle * Mathf.Deg2Rad;
-        dir.Normalize();
-
-        float g = Physics.gravity.magnitude;
-        float tanA = Mathf.Tan(a);
-        float term = (dist * tanA) - h;
-
-        if (term <= 0.01f) return (dir + Vector3.up).normalized * 15f;
-
-        float v = Mathf.Sqrt((g * dist * dist) / (2 * Mathf.Cos(a) * Mathf.Cos(a) * term));
-        return (dir * v * Mathf.Cos(a)) + (Vector3.up * v * Mathf.Sin(a));
-    }
-
-    // --------------------------------------------------------------------------------
-    // 辅助
-    // --------------------------------------------------------------------------------
-    void OnCollisionStay(Collision collision)
-    {
-        if (isDead || isChasing || isAttacking) return;
-        if (((1 << collision.gameObject.layer) & obstacleLayer) == 0) return;
-
-        foreach (ContactPoint contact in collision.contacts)
+        if (Time.time >= nextScan) Scan();
+        if (owner && !chasing && Time.time >= nextRecovery)
         {
-            if (contact.normal.y < 0.7f)
+            nextRecovery = Time.time + 8f;
+            if (owner.TryRecover(body.position, out var safePoint)) Relocate(safePoint);
+        }
+        if (chasing) Engage();
+        else Patrol();
+    }
+
+    private void Relocate(Vector3 point)
+    {
+        CancelThrow();
+        body.velocity = Vector3.zero;
+        body.position = home = samplePosition = point;
+        chasing = visible = false;
+        nextShot = Time.time + 2f;
+        nextRecovery = Time.time + 15f;
+        PickWaypoint();
+    }
+
+    private void Scan()
+    {
+        nextScan = Time.time + (chasing ? 0.12f : 0.24f);
+        float range = chasing ? losePlayerRange : detectionRange;
+        Vector3 target = TargetCenter;
+        Vector3 eye = body.position + Vector3.up * 1.5f;
+        visible = (target - eye).sqrMagnitude <= range * range &&
+            !Physics.Linecast(eye, target, worldMask, QueryTriggerInteraction.Ignore);
+        if (visible)
+        {
+            if (!chasing)
             {
-                SwitchPatrolPoint("碰撞墙壁");
-                return;
+                if (PetVoiceSystem.Instance) PetVoiceSystem.Instance.TryPlayEnemySpottedVoice();
+                nextShot = Mathf.Max(nextShot, Time.time + 0.8f);
             }
+            lastSeen = target;
+            lastVisible = Time.time;
+            nextRecovery = Time.time + 15f;
+            chasing = true;
         }
-    }
-
-    void CheckIfStuck()
-    {
-        if (Time.time >= nextStuckCheckTime)
+        else if (chasing && Time.time - lastVisible > memoryDuration)
         {
-            float distanceMoved = Vector3.Distance(rb.position, lastStuckCheckPos);
-            if (distanceMoved < minMoveDistance) SwitchPatrolPoint("位置卡死");
-            lastStuckCheckPos = rb.position;
-            nextStuckCheckTime = Time.time + stuckCheckInterval;
+            chasing = false;
+            PickWaypoint();
         }
     }
 
-    void FaceTarget(Vector3 target)
+    private void Engage()
     {
-        Vector3 direction = (target - transform.position).normalized;
-        direction.y = 0;
-        if (direction != Vector3.zero)
+        Vector3 delta = Flat(lastSeen - body.position);
+        float distance = delta.magnitude;
+        Face(lastSeen);
+        if (visible && distance <= attackRange && distance > 2.4f && Time.time >= nextShot &&
+            firePoint && snowballPrefab && (!owner || owner.TryBeginThrow(body.position + Vector3.up * 1.5f)))
         {
-            Quaternion lookRotation = Quaternion.LookRotation(direction);
-            transform.rotation = Quaternion.Slerp(transform.rotation, lookRotation, Time.deltaTime * rotationSpeed);
+            // 前摇开始即锁定落点。此后不再修正瞄准，横移即可闪避。
+            aim = TargetCenter;
+            windup = Mathf.Lerp(1.12f, 0.8f, pressure);
+            releaseAt = Time.time + windup;
+            charging = true;
+            swingStarted = false;
+            Move(Vector3.zero);
+            if (health) health.Warn(0f);
+            return;
         }
+
+        Vector3 direction = delta.normalized;
+        float speed = chaseSpeed * Mathf.Lerp(0.52f, 0.83f, pressure);
+        if (visible && distance < attackRange * 0.86f)
+        {
+            // 近身后让出空间，冷却时沿弧线换位。
+            float retreat = Mathf.Clamp01((4.5f - distance) * 0.8f);
+            Vector3 tangent = Vector3.Cross(Vector3.up, direction) * side;
+            direction = (tangent * 0.6f - direction * retreat).normalized;
+            speed *= 0.43f;
+        }
+        Steer(direction, speed);
     }
 
-    void OnDrawGizmosSelected()
+    private void PickWaypoint()
+    {
+        waiting = false;
+        Vector2 offset = Random.insideUnitCircle * patrolRadius;
+        waypoint = home + new Vector3(offset.x, 0, offset.y);
+        // 远处巡逻偏向玩家所在的区域边缘。
+        if (owner && player)
+        {
+            Vector3 center = areas ? areas.ClampPointToNearestArea(player.position) : player.position;
+            waypoint = center + new Vector3(offset.x, 0, offset.y) * 0.55f;
+        }
+        if (areas) waypoint = areas.ClampPointToNearestArea(waypoint);
+    }
+
+    private void Patrol()
+    {
+        Vector3 delta = Flat(waypoint - body.position);
+        if (waiting || delta.sqrMagnitude < 0.36f)
+        {
+            Move(Vector3.zero);
+            if (!waiting)
+            {
+                waiting = true;
+                waitUntil = Time.time + waitTime;
+            }
+            if (Time.time >= waitUntil) PickWaypoint();
+            return;
+        }
+        Face(waypoint);
+        Steer(delta.normalized, patrolSpeed * 0.72f);
+    }
+
+    private void Steer(Vector3 direction, float speed)
+    {
+        if (Time.time >= checkAt)
+        {
+            if (Flat(body.position - samplePosition).sqrMagnitude < minMoveDistance * minMoveDistance &&
+                Time.time >= nextTurn)
+            {
+                if (!chasing) PickWaypoint();
+                side = -side;
+                sidestepUntil = Time.time + 0.85f;
+                nextTurn = Time.time + changeDirectionCooldown;
+            }
+            samplePosition = body.position;
+            checkAt = Time.time + Mathf.Max(0.2f, stuckCheckInterval);
+        }
+
+        if (Time.time < sidestepUntil || !CanStep(direction))
+        {
+            direction = Vector3.Cross(Vector3.up, direction) * side;
+            if (!CanStep(direction)) direction = CanStep(-direction) ? -direction : Vector3.zero;
+        }
+        Move(direction * speed);
+    }
+
+    private bool CanStep(Vector3 direction)
+    {
+        if (direction.sqrMagnitude < 0.01f) return false;
+        Vector3 origin = body.position + Vector3.up * 0.85f;
+        if (Physics.SphereCast(origin, 0.46f, direction, out _, 0.55f, worldMask,
+            QueryTriggerInteraction.Ignore)) return false;
+        return Physics.Raycast(origin + direction * 0.85f, Vector3.down, out var floor, 1.65f,
+            worldMask, QueryTriggerInteraction.Ignore) && floor.normal.y > 0.65f &&
+            !floor.collider.CompareTag("water");
+    }
+
+    private void Move(Vector3 velocity)
+    {
+        bool moving = velocity.sqrMagnitude > 0.01f;
+        if (walking != moving && animator) animator.SetBool(walkAnimParam, moving);
+        walking = moving;
+        velocity.y = body.velocity.y;
+        body.velocity = velocity;
+    }
+
+    private void Face(Vector3 target)
+    {
+        var forward = Flat(target - body.position);
+        if (forward.sqrMagnitude < 0.001f) return;
+        body.MoveRotation(Quaternion.Slerp(body.rotation, Quaternion.LookRotation(forward),
+            Time.fixedDeltaTime * rotationSpeed));
+    }
+
+    private static Vector3 Flat(Vector3 value)
+    {
+        value.y = 0f;
+        return value;
+    }
+
+    private void Throw()
+    {
+        if (!firePoint || !snowballPrefab) return;
+        Vector3 start = firePoint.position;
+        // 发射点在身前约 1.2 米。身体到手部以及手部到目标均不能隔墙。
+        if (Physics.Linecast(body.position + Vector3.up * 1.5f, start, worldMask, QueryTriggerInteraction.Ignore) ||
+            Physics.Linecast(start, aim, worldMask, QueryTriggerInteraction.Ignore) ||
+            Physics.Linecast(start, TargetCenter, worldMask, QueryTriggerInteraction.Ignore)) return;
+
+        Vector3 delta = aim - start;
+        float rise = Flat(delta).magnitude * Mathf.Tan(Mathf.Clamp(launchAngle, 5f, 55f) * Mathf.Deg2Rad) - delta.y;
+        float duration = Mathf.Clamp(Mathf.Sqrt(2f * Mathf.Max(0f, rise) / Mathf.Max(0.1f, -Physics.gravity.y)), 0.68f, 1.16f);
+        Vector3 velocity = delta / duration - 0.5f * Physics.gravity * duration;
+        var ball = Instantiate(snowballPrefab, start, Quaternion.identity);
+        if (ball.TryGetComponent(out SnowballCollision collision)) collision.LaunchEnemy(owner ? owner.Damage : 12f);
+        if (ball.TryGetComponent(out Collider ballCollider)) Physics.IgnoreCollision(ballCollider, shell);
+        if (ball.TryGetComponent(out Rigidbody projectile))
+        {
+            projectile.velocity = velocity;
+            projectile.angularVelocity = Random.insideUnitSphere * 6f;
+        }
+        if (!collision) Destroy(ball, 5f);
+    }
+
+    private void CancelThrow()
+    {
+        if (charging && health) health.Warn(-1f);
+        charging = false;
+    }
+
+    public void MarkAsDead()
+    {
+        CancelThrow();
+        isDead = true;
+    }
+
+    internal void ReportDefeat()
+    {
+        if (owner) owner.Defeated(this);
+    }
+
+    private void OnDrawGizmosSelected()
     {
         Gizmos.color = Color.yellow;
         Gizmos.DrawWireSphere(transform.position, detectionRange);
         Gizmos.color = Color.cyan;
         Gizmos.DrawWireSphere(transform.position, losePlayerRange);
-        Gizmos.color = new Color(0, 1, 0, 0.3f);
-        if (Application.isPlaying) Gizmos.DrawWireSphere(spawnPosition, patrolRadius);
-        else Gizmos.DrawWireSphere(transform.position, patrolRadius);
+        Gizmos.color = Color.green;
+        Gizmos.DrawWireSphere(Application.isPlaying ? home : transform.position, patrolRadius);
     }
-
-    public void MarkAsDead() { isDead = true; }
 }

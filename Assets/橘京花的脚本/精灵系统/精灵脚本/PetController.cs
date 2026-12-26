@@ -22,9 +22,11 @@ public class PetController : MonoBehaviour
 
     private Vector3 currentVelocity;
     private Vector3 floatOffset;
+    private PetCombatSystem combat;
 
     void Start()
     {
+        combat = GetComponent<PetCombatSystem>();
         if (playerHead == null && Camera.main != null)
             playerHead = Camera.main.transform;
 
@@ -40,7 +42,7 @@ public class PetController : MonoBehaviour
 
     void LateUpdate()
     {
-        if (playerHead == null || isBusy) return;
+        if (playerHead == null || isBusy || Time.timeScale <= 0f) return;
 
         HandleMovement();
         HandleRotation(false); // false = 平滑旋转
@@ -73,6 +75,10 @@ public class PetController : MonoBehaviour
         {
             // 说话时：看着玩家
             targetLookDir = playerHead.position - transform.position;
+        }
+        else if (combat && combat.Target)
+        {
+            targetLookDir = combat.Target.bounds.center - transform.position;
         }
         else
         {

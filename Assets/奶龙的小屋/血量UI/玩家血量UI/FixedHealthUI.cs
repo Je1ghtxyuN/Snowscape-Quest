@@ -1,76 +1,46 @@
 using UnityEngine;
 using UnityEngine.UI;
-using static System.Net.Mime.MediaTypeNames;
 
+/// <summary>æˆ˜æ–— HUD å·²åˆå¹¶ç”Ÿå‘½å€¼ã€‚ä¿ç•™ç‹¬ç«‹è¡€æ¡ç”¨äºæœªé…ç½® GameInfoUI çš„åœºæ™¯ã€‚</summary>
 public class FixedHealthUI : MonoBehaviour
 {
-    [Header("UI Components")]
-    [SerializeField] private UnityEngine.UI.Image healthFillImage; // ÑªÌõÌî³äÍ¼
-    [SerializeField] private UnityEngine.UI.Image healthBackground; // ÑªÌõ±³¾°
-
-    [Header("Color Settings")]
-    [SerializeField] private Color fullHealthColor = Color.red; // ÂúÑªÑÕÉ«
-    [SerializeField] private Color lowHealthColor = Color.blue; // µÍÑªÑÕÉ«
-    [SerializeField] private float criticalThreshold = 0.2f; // ÑÕÉ«½¥±äÁÙ½çµã
-
-    private Health healthSystem; // ¹ØÁªµÄÉúÃüÖµÏµÍ³
+    [SerializeField] private Image healthFillImage;
+    [SerializeField] private Image healthBackground;
+    [SerializeField] private Color fullHealthColor = new Color32(91, 226, 202, 255);
+    [SerializeField] private Color lowHealthColor = new Color32(255, 133, 111, 255);
+    [SerializeField] private float criticalThreshold = .2f;
+    private Health healthSystem;
 
     public void Initialize(Health health)
     {
+        if (healthSystem != null) healthSystem.OnHealthChanged -= UpdateHealthBar;
         healthSystem = health;
+        if (health == null) return;
 
-        // ×¢²áÑªÁ¿±ä»¯ÊÂ¼ş
+        var game = GameRoundManager.Instance;
+        var hud = game ? game.gameInfoUI : null;
+        if (hud && hud.isActiveAndEnabled && hud.GetComponent<PlayerHealth>())
+        {
+            gameObject.SetActive(false);
+            return;
+        }
+
+        if (healthBackground) healthBackground.raycastTarget = false;
+        if (healthFillImage) healthFillImage.raycastTarget = false;
         healthSystem.OnHealthChanged += UpdateHealthBar;
-        healthSystem.OnDeath += HandleDeath;
-
-        // ³õÊ¼¸üĞÂ
         UpdateHealthBar();
     }
 
     private void UpdateHealthBar()
     {
-        if (healthSystem == null || healthFillImage == null) return;
-
-        // ¸üĞÂÑªÌõÌî³ä±ÈÀı
-        float healthPercent = healthSystem.GetHealthPercentage();
-        healthFillImage.fillAmount = healthPercent;
-
-        // ¸ù¾İÑªÁ¿°Ù·Ö±È¸üĞÂÑÕÉ«
-        UpdateHealthColor(healthPercent);
+        if (!healthFillImage || healthSystem == null) return;
+        float amount = Mathf.Clamp01(healthSystem.GetHealthPercentage());
+        healthFillImage.fillAmount = amount;
+        healthFillImage.color = amount <= criticalThreshold ? lowHealthColor : Color.Lerp(lowHealthColor, fullHealthColor, amount);
     }
 
-    private void UpdateHealthColor(float healthPercent)
+    private void OnDestroy()
     {
-        // ÏßĞÔ²åÖµ¼ÆËãÑÕÉ«£¨À¶µ½ºì½¥±ä£©
-        if (healthPercent > criticalThreshold)
-        {
-            // Ö±½ÓÊ¹ÓÃ±ÈÀı£º¸ßÑªÁ¿¡ú½Ó½ü1£¨ºìÉ«£©£¬µÍÑªÁ¿¡ú½Ó½ü0£¨À¶É«£©
-            float lerpValue = healthPercent;
-            healthFillImage.color = Color.Lerp(lowHealthColor, fullHealthColor, lerpValue);
-        }
-        else
-        {
-            // ÁÙ½çÖµÒÔÏÂ±£³ÖÀ¶É«
-            healthFillImage.color = lowHealthColor;
-        }
-    }
-
-    private void HandleDeath()
-    {
-        // ËÀÍöÊ±Òş²ØÑªÌõ»òÏÔÊ¾ÌØÊâĞ§¹û
-        healthFillImage.fillAmount = 0;
-        healthFillImage.color = Color.gray;
-
-        // ¿ÉÌí¼ÓËÀÍö¶¯»­Ğ§¹û
-    }
-
-    void OnDestroy()
-    {
-        // ×¢ÏúÊÂ¼ş¼àÌı
-        if (healthSystem != null)
-        {
-            healthSystem.OnHealthChanged -= UpdateHealthBar;
-            healthSystem.OnDeath -= HandleDeath;
-        }
+        if (healthSystem != null) healthSystem.OnHealthChanged -= UpdateHealthBar;
     }
 }

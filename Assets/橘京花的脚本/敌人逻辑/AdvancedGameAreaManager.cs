@@ -72,21 +72,13 @@ public class AdvancedGameAreaManager : MonoBehaviour
     // 将 Start 改为 Awake，确保数据比雪人生成器先准备好
     void Awake()
     {
-        if (autoUpdatePoints)
-        {
-            UpdateAllAreaPoints();
-        }
+        // 主场景只保存了 Transform 引用，关闭自动刷新也要初始化坐标。
+        UpdateAllAreaPoints();
     }
 
     void Update()
     {
-#if UNITY_EDITOR
-        // 编辑器模式下实时同步
-        if (!Application.isPlaying && autoUpdatePoints)
-        {
-            UpdateAllAreaPoints();
-        }
-#endif
+        if (autoUpdatePoints) UpdateAllAreaPoints();
     }
 
     public void UpdateAllAreaPoints()
@@ -112,12 +104,12 @@ public class AdvancedGameAreaManager : MonoBehaviour
 
     public bool IsPointInArea(Vector3 point, GameArea area)
     {
-        List<Vector3> points = area.GetBoundaryPoints();
+        List<Vector3> points = area.boundaryPoints;
         if (points.Count < 3) return false;
 
         if (point.y < area.minY || point.y > area.maxY) return false;
 
-        return IsPointInPolygon(new Vector2(point.x, point.z), ConvertToVector2List(points));
+        return IsPointInPolygon(point, points);
     }
 
     // 获取点所在的区域
@@ -145,8 +137,9 @@ public class AdvancedGameAreaManager : MonoBehaviour
         foreach (GameArea area in gameAreas)
         {
             if (!area.isActive) continue;
-            List<Vector3> points = area.GetBoundaryPoints();
+            List<Vector3> points = area.boundaryPoints;
             if (points.Count < 3) continue;
+            if (IsPointInArea(point, area)) return area;
 
             Vector3 closest = GetClosestPointOnBoundary(point, points);
             float d = Vector3.Distance(point, closest);
@@ -184,10 +177,15 @@ public class AdvancedGameAreaManager : MonoBehaviour
     {
         if (IsPointInArea(point, area)) return point;
 
-        List<Vector3> points = area.GetBoundaryPoints();
+        List<Vector3> points = area.boundaryPoints;
+        if (points.Count < 3) return point;
+        point.y = Mathf.Clamp(point.y, area.minY, area.maxY);
+        if (IsPointInPolygon(point, points)) return point;
         Vector3 boundaryPoint = GetClosestPointOnBoundary(point, points);
         Vector3 center = GetAreaCenter(points);
-        return boundaryPoint + (center - boundaryPoint).normalized * 0.1f;
+        center.y = point.y;
+        Vector3 inset = Vector3.MoveTowards(boundaryPoint, center, 0.1f);
+        return IsPointInPolygon(inset, points) ? inset : boundaryPoint;
     }
 
     public Vector3 GetAreaCenter(List<Vector3> points)
@@ -202,31 +200,26 @@ public class AdvancedGameAreaManager : MonoBehaviour
     // 数学辅助方法
     // ---------------------------------------------------------
 
-    private bool IsPointInPolygon(Vector2 p, List<Vector2> poly)
+    private bool IsPointInPolygon(Vector3 p, List<Vector3> poly)
     {
         if (poly.Count < 3) return false;
         int j = poly.Count - 1;
         bool inside = false;
         for (int i = 0; i < poly.Count; j = i++)
         {
-            if (((poly[i].y <= p.y && p.y < poly[j].y) || (poly[j].y <= p.y && p.y < poly[i].y)) &&
-                (p.x < (poly[j].x - poly[i].x) * (p.y - poly[i].y) / (poly[j].y - poly[i].y) + poly[i].x))
+            if ((poly[i].z > p.z) != (poly[j].z > p.z) &&
+                p.x < (poly[j].x - poly[i].x) * (p.z - poly[i].z) / (poly[j].z - poly[i].z) + poly[i].x)
                 inside = !inside;
         }
         return inside;
     }
 
-    private List<Vector2> ConvertToVector2List(List<Vector3> v3)
-    {
-        List<Vector2> v2 = new List<Vector2>();
-        foreach (var v in v3) v2.Add(new Vector2(v.x, v.z));
-        return v2;
-    }
-
     private Vector3 GetClosestPointOnLineSegment(Vector3 a, Vector3 b, Vector3 p)
     {
+        a.y = b.y = p.y;
         Vector3 ab = b - a;
-        float t = Vector3.Dot(p - a, ab) / Vector3.Dot(ab, ab);
+        if (ab.sqrMagnitude < 0.000001f) return a;
+        float t = Vector3.Dot(p - a, ab) / ab.sqrMagnitude;
         return a + Mathf.Clamp01(t) * ab;
     }
 

@@ -1,150 +1,102 @@
-﻿using UnityEngine;
-using UnityEngine.UI;
+using System.Collections.Generic;
+using UnityEngine;
 
 public class PlayerHealth : MonoBehaviour
 {
-    [Header("UI引用")]
+    [Header("UI 引用")]
     [SerializeField] private GameObject fixedHealthBarPrefab;
     [SerializeField] private GameObject deathUIPrefab;
     [SerializeField] private float deathTimeScale = 0.3f;
-    [SerializeField] private GameObject leftHandController;
+    [Header("受击保护")]
+    [Min(0)] public float hitGracePeriod = 0.65f;
+    public bool isInvincible;
+    public float CurrentHealth => healthSystem.GetCurrentHealth();
+    public float MaxHealth => healthSystem.GetMaxHealth();
+    public bool IsDead => healthSystem.IsDead();
+    public bool IsProtected => isInvincible || shields.Count > 0;
 
-    private Health healthSystem;
-    private FixedHealthUI healthUI;
-    private Camera vrCamera;
-    private GameObject deathUIInstance;
-    private bool isDead = false;
-
-    public bool isInvincible = false;
-
-    private float lastLowHealthVoiceTime = -999f;
-    // 特效管理器引用
+    private readonly Health healthSystem = new Health(100f);
+    private readonly HashSet<Component> shields = new HashSet<Component>();
+    private float nextHitTime, nextRescueTime;
     private VRLensEffectManager lensEffectManager;
+    private IceArmorVisuals armor;
 
-    void Start()
+    private void Awake()
     {
-        healthSystem = new Health(100f);
         healthSystem.OnDeath += Die;
-        // 注册血量变化
         healthSystem.OnHealthChanged += OnHealthChanged;
-
-        vrCamera = Camera.main;
-        if (vrCamera == null)
-        {
-            Debug.LogError("Main Camera not found");
-            return;
-        }
-
-        // ⭐ 自动查找并报错提示
-        lensEffectManager = FindObjectOfType<VRLensEffectManager>();
-        if (lensEffectManager == null)
-        {
-            Debug.LogWarning("⚠️ PlayerHealth: 场景中没找到 VRLensEffectManager，低血量特效将不显示！");
-        }
-
-        CreateHealthBar();
     }
 
-    private void CreateHealthBar()
+    private void Start()
     {
-        GameObject healthBarObj = Instantiate(
-            fixedHealthBarPrefab,
-            vrCamera.transform.position,
-            vrCamera.transform.rotation,
-            vrCamera.transform
-        );
-
-        healthBarObj.transform.localPosition = new Vector3(0, -0.2f, 1.5f);
-        healthBarObj.transform.localRotation = Quaternion.identity;
-        healthBarObj.transform.localScale = Vector3.one * 0.002f;
-
-        healthUI = healthBarObj.GetComponent<FixedHealthUI>();
-        healthUI.Initialize(healthSystem);
+        lensEffectManager = FindObjectOfType<VRLensEffectManager>();
+        armor = GetComponentInChildren<IceArmorVisuals>(true);
+        var camera = Camera.main;
+        if (!camera || !fixedHealthBarPrefab) return;
+        var bar = Instantiate(fixedHealthBarPrefab, camera.transform);
+        bar.transform.localPosition = new Vector3(0f, -0.2f, 1.5f);
+        bar.transform.localRotation = Quaternion.identity;
+        bar.transform.localScale = Vector3.one * 0.002f;
+        if (bar.TryGetComponent(out FixedHealthUI healthUI)) healthUI.Initialize(healthSystem);
     }
 
-    // ⭐ 核心：血量变化回调
+    // 离开水域与离开冰屋的倒计时相互独立，任一来源有效时保留护盾。
+    public void SetShield(Component source, bool active, IceArmorVisuals visuals)
+    {
+        if (!armor && visuals) armor = visuals;
+        if (active) shields.Add(source);
+        else shields.Remove(source);
+        if (!armor) return;
+        if (shields.Count > 0) armor.EnableArmor();
+        else armor.DisableArmor();
+    }
+
     private void OnHealthChanged()
     {
-        if (lensEffectManager != null)
-        {
-            float percent = healthSystem.GetHealthPercentage();
-            // Debug.Log($"当前血量百分比: {percent}"); // 调试用
-            lensEffectManager.UpdateHealthEffect(percent);
-
-            if (percent < 0.2f && Time.time - lastLowHealthVoiceTime > 60f)
-            {
-                if (PetVoiceSystem.Instance != null)
-                {
-                    PetVoiceSystem.Instance.PlayVoice("Player_LowHealth");
-                    lastLowHealthVoiceTime = Time.time;
-
-                    Heal(50f); 
-                }
-            }
-        }
-
-
+        if (lensEffectManager) lensEffectManager.UpdateHealthEffect(healthSystem.GetHealthPercentage());
     }
 
     public void TakeDamage(float amount)
     {
-        if (isDead) return;
-
-        if (isInvincible)
+        var game = GameRoundManager.Instance;
+        if (!(amount > 0f) || IsDead || IsProtected || Time.timeScale <= 0f || Time.time < nextHitTime ||
+            (game && !game.IsFighting)) return;
+        nextHitTime = Time.time + hitGracePeriod;
+        if (PlayerUpgradeHandler.Instance) amount = PlayerUpgradeHandler.Instance.AbsorbDamage(amount);
+        if (amount <= 0f) return;
+        healthSystem.TakeDamage(amount);
+        // 救援不依赖镜片材质或语音，且不能在生命值归零的事件中复活玩家。
+        if (!IsDead && healthSystem.GetHealthPercentage() < 0.2f && Time.time >= nextRescueTime)
         {
-            return;
-        }
-
-        if (!isDead)
-        {
-            healthSystem.TakeDamage(amount);
-            // 这里不需要手动调用 OnHealthChanged，因为上面已经订阅了 healthSystem.OnHealthChanged
-            // 前提是你的 Health.cs 在 TakeDamage 里正确 Invoke 了事件
+            nextRescueTime = Time.time + 60f;
+            if (PetVoiceSystem.Instance) PetVoiceSystem.Instance.PlayVoice("Player_LowHealth");
+            Heal(50f);
         }
     }
+
+    public void Heal(float amount) => healthSystem.Heal(amount);
+    public void IncreaseMaxHealth(float amount) => healthSystem.IncreaseMaxHealth(amount);
 
     private void Die()
     {
-        if (isDead) return;
-        isDead = true;
-
-        var thrower = GetComponentInChildren<SnowballThrower>();
-        if (thrower != null) thrower.canThrow = false;
-
-        var snowmanManager = FindObjectOfType<AdvancedSnowmanManager>();
-        if (snowmanManager != null)
+        var game = GameRoundManager.Instance;
+        if (game)
         {
-            snowmanManager.ClearAllSnowmen();
+            game.EndRun(false);
+            if (game.upgradeUI) return;
         }
-
-        if (PetVoiceSystem.Instance != null)
+        var camera = Camera.main;
+        if (camera && deathUIPrefab)
         {
-            // 语音ID: "Game_Over"
-            PetVoiceSystem.Instance.PlayVoice("Game_Over");
+            Instantiate(deathUIPrefab, camera.transform.position + camera.transform.forward * 1.5f,
+                camera.transform.rotation);
+            Time.timeScale = deathTimeScale;
         }
+    }
 
-        ShowDeathUI();
-        Time.timeScale = deathTimeScale;
-
-        healthSystem.OnDeath -= Die;
+    private void OnDestroy()
+    {
         healthSystem.OnHealthChanged -= OnHealthChanged;
-    }
-
-    public void Heal(float amount)
-    {
-        if (!isDead)
-        {
-            healthSystem.Heal(amount);
-        }
-    }
-
-    // ... [ShowDeathUI 和 DisableLeftHandController 保持不变]
-    private void ShowDeathUI()
-    {
-        deathUIInstance = Instantiate(
-            deathUIPrefab,
-            vrCamera.transform.position + vrCamera.transform.forward * 1.5f + (-vrCamera.transform.up) * 1f,
-            vrCamera.transform.rotation
-        );
+        healthSystem.OnDeath -= Die;
     }
 }
