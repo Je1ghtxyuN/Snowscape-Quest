@@ -189,9 +189,9 @@ Shader "Snowscape/Alpine Ground"
                     rgb += light * (.032h + ice*.19h + snow*(.06h + .076h*fleck))*glint*diffuse;
                     rgb += rim * (.043h*snow + .13h*ice) * half3(.62h,.79h,1) * daylight * ao;
                 #endif
-                // The backdrop is hundreds of metres out. Avoid uniformly blue
-                // cut-outs even when exponential fog is saturated.
-                return half4(lerp(MixFog(rgb,i.fog),rgb,.68h*peak), 1);
+                // Keep the V2 haze on the backdrop. At full fog, retain 32% of
+                // the lit mountain colour. The valley's peak mask is zero.
+                return half4(lerp(MixFog(rgb,i.fog),rgb,.32h*peak), 1);
             }
             ENDHLSL
         }

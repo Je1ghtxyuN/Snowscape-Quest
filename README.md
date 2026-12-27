@@ -66,6 +66,10 @@ Designed as a complementary therapy tool for burn injury rehabilitation. The gam
 - `GameRoundManager.upgradeSeed` 为 0 时每局随机。设为固定非零值，在装备、生命值与选牌路径一致时可复现抽取结果。该值不控制巡逻、位置与掉落。
 - `ExperimentVisualControl` 保留原有 A 至 D 分组。水环境在 A/B 组启用，身体与视角相关的视觉反馈在 A/D 组启用。基础降雪和雪人的攻击动作对所有组可见。新版本调整了难度、反馈与节奏，跨版本比较前应重新确认实验条件。
 
+### 远山雾效
+
+[下载远山雾效对比](Docs/Snowscape/PeakFog.html)，用浏览器离线打开。10 组同帧对照覆盖清晨、正午、日落和极光，标有 V2 的 3 组还可以切换到历史参考图。V3 保留 Blender 地形，远山在浓雾中保留的原色比例从 68% 调回 V2 的 32%。以下旧图集保留各自拍摄时的雾效。
+
 ### 三版建模对比
 
 [下载三版建模对比演示](Docs/Snowscape/Models.html)。用浏览器打开这一个 HTML 文件即可离线审阅 16 组 Unity 同机位日景。拖动两条分界线对比原版卡通、程序化精修和 Blender 精修，或选择并排模式同步放大。点击「播放演示」可依次浏览全部 48 张截图。
