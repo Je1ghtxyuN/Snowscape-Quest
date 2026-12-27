@@ -378,6 +378,8 @@ public static class SnowscapeChecks
         }
     }
 
+    private static readonly string[] DetailedProps = { "SnowyWell", "SnowyBarrel1", "SnowyBarrels3" };
+
     private static void CheckWorkshop()
     {
         const string library = "Snowscape/Workshop";
@@ -388,7 +390,8 @@ public static class SnowscapeChecks
         var meshes = Resources.LoadAll<Mesh>(library).ToDictionary(x => x.name);
         var sources = File.ReadAllLines(AssetDatabase.GetAssetPath(material))
             .Where(line => !string.IsNullOrWhiteSpace(line)).ToArray();
-        Require(sources.Length >= 19 && meshes.Count == 2 * sources.Length, "Missing workshop variants.");
+        Require(sources.Length >= 19 && meshes.Count == 2 * sources.Length + DetailedProps.Length,
+                "Missing workshop variants.");
         foreach (string source in sources)
         {
             string key = Path.GetFileName(source.Trim());
@@ -396,7 +399,22 @@ public static class SnowscapeChecks
             var far = meshes[key + "_1"];
             var original = AssetDatabase.LoadAllAssetsAtPath("Assets/场景文件/Lowpoly Style/Shared FBX Meshes/" +
                 source.Trim() + ".fbx").OfType<Mesh>().OrderByDescending(m => m.vertexCount).First();
-            foreach (var mesh in new[] { close, far })
+            var levels = new[] { close, far };
+            if (DetailedProps.Contains(key))
+            {
+                var detail = meshes[key + "_Detail"];
+                var finishes = detail.colors32.Select(c => c.a).Distinct().ToArray();
+                Require(new byte[] { 0, 1, 3 }.All(id => finishes.Contains(id)) &&
+                        finishes.All(id => id <= 11) && (key != "SnowyWell" || finishes.Contains((byte)9)),
+                        "Lost Blender surface IDs on " + key);
+                Require(detail.GetIndexCount(0) > close.GetIndexCount(0) &&
+                        detail.GetIndexCount(0) <= 3 * (key == "SnowyBarrel1" ? 5600 : 15000) &&
+                        detail.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord0),
+                        "Check detail budget or UVs on " + key);
+                levels = new[] { detail, close, far };
+                Debug.Log($"[Workshop] {key} triangles {detail.GetIndexCount(0)/3}, {close.GetIndexCount(0)/3}, {far.GetIndexCount(0)/3}.");
+            }
+            foreach (var mesh in levels)
             {
                 Require(mesh.vertexCount > 10 && mesh.subMeshCount == 1 &&
                         mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color) &&
@@ -440,10 +458,17 @@ public static class SnowscapeChecks
         {
             var props = scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<LODGroup>(true))
                 .Where(g => g.name == "Winter Props").ToArray();
-            Require(props.Length > 0 && props.All(g => g.lodCount == 2 &&
+            Require(props.Length > 0 && props.All(g => g.lodCount is 2 or 3 &&
                     g.transform.parent.GetComponent<MeshRenderer>() is { enabled: false } &&
                     g.GetLODs().All(l => l.renderers.Length == 1 && l.renderers[0].sharedMaterial)),
                     "Missing or duplicate workshop renderers.");
+            foreach (string key in DetailedProps)
+            {
+                var instances = props.Where(g => g.transform.Find(key + "_0")).ToArray();
+                Require(instances.Length > 0 && instances.All(g => g.GetLODs()
+                        .Select(l => l.renderers[0].name).SequenceEqual(new[] { key + "_Detail", key + "_0", key + "_1" })),
+                        "Wrong near to far mesh order on " + key);
+            }
             foreach (string key in new[] { "SnowyBarrel1", "SnowyBarrels3", "Cart", "SnowyCart", "SnowyWell",
                                             "MarketStand", "SnowyMarketStand", "SnowySignpost", "SnowyPier", "SnowyTent", "CampFireWinter" })
                 Require(props.Any(g => g.transform.Find(key + "_0")), "No installed model for " + key);

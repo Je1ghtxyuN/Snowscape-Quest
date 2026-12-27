@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雪境奇遇 · 近景模型对比</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#e7eff3;background:#0c171f;font:15px/1.5 "Microsoft YaHei UI",system-ui,sans-serif}main{max-width:1352px;width:min(96%,142vh);margin:0 auto;padding:18px 0 24px}a{color:#94d7eb;text-decoration:none}a:hover{text-decoration:underline}header,.sub,.tools{display:flex;align-items:center;justify-content:space-between;gap:12px}header{margin:0 0 15px}h1{font-size:clamp(18px,2.5vw,24px);margin:0;letter-spacing:.06em;font-weight:600}header div,.meta{font:12px/1.75 ui-monospace,Consolas,monospace;letter-spacing:.14em;color:#88c8dd}header a{font-size:14px}#view{position:relative;isolation:isolate;overflow:hidden;aspect-ratio:16/9;--x:44%;border-radius:9px;box-shadow:0 0 0 1px #324954;background:#152631;user-select:none}#view img{position:absolute;width:100%;height:100%;object-fit:contain;pointer-events:none;inset:0}#old{clip-path:inset(0 calc(100% - var(--x)) 0 0)}#slider{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y;z-index:5}#view:focus-within{outline:2px solid #90ddf8;outline-offset:3px}#bar{position:absolute;left:var(--x);top:0;bottom:0;border-left:2px solid white;filter:drop-shadow(0 1px 3px #0008)}#bar::after{position:absolute;content:"‹  ›";white-space:pre;display:grid;place-items:center;top:50%;left:-1px;transform:translate(-50%,-50%);background:white;width:40px;height:40px;font:bold 21px/1 system-ui;color:#173340;border-radius:50%}.tag{display:block;position:absolute;top:14px;background:#0a1924dc;color:white;font-size:13px;letter-spacing:.06em;border-radius:4px;padding:5px 11px;pointer-events:none}.left{left:14px}.right{right:14px;background:#0d4d62df}.sub{margin:14px 0 16px;align-items:flex-start}h2{font-size:20px;font-weight:600;margin:0 0 4px}h2 span{font-size:14px;letter-spacing:.04em;margin-right:12px;color:#98d8ea}p{margin:0;color:#b2c4cc;font-size:14px}.tools{gap:5px;flex-shrink:0}button{appearance:none;font:inherit;color:#dceaf0;border:1px solid #324852;background:#182a36;padding:8px 15px;border-radius:6px;cursor:pointer}button:hover{background:#25414f}button[aria-pressed="true"]{background:#a7e5f3;color:#0c2c36;border-color:#a7e5f3}button:focus-visible,a:focus-visible{outline:2px solid #ffd291;outline-offset:3px}#shots{display:grid;grid-template-columns:repeat(7,1fr);gap:10px}#shots button{display:block;min-width:0;font-size:13px;padding:0;border:0;background:none;color:#b7cbd6;text-align:left;border-radius:4px}#shots button[aria-current]{color:#a7e5f3}#shots img{width:100%;display:block;aspect-ratio:16/9;border-radius:5px;margin:0 0 6px;opacity:.66}#shots [aria-current] img{opacity:1;outline:2px solid #ace9f7;outline-offset:1px}#shots button:hover img{opacity:1}footer{margin-top:20px;padding:14px 0 0;border-top:1px solid #243943;display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;color:#91a9b5;flex-wrap:wrap}footer a{margin-left:12px} @media(max-width:800px){main{width:94%}.sub{flex-wrap:wrap;gap:10px}#shots{grid-template-columns:repeat(4,1fr);gap:11px 8px}.tools{width:100%;justify-content:flex-start}button{padding:7px 11px;font-size:14px}.tag{font-size:11px;top:7px;padding:4px 6px}.left{left:7px}.right{right:7px}#bar::after{width:31px;height:31px;font-size:17px}h2{font-size:17px}h1{letter-spacing:0}header a{font-size:12px}header div{font-size:11px}footer a{margin:0 12px 0 0}}
+</style>
+<main>
+<header><section><div>SNOWSCAPE QUEST &nbsp; / &nbsp; UNITY</div><h1>雪镇道具 · 近景对比</h1></section><a href="studio.jpg" target="_blank" rel="noopener">Blender 棚拍图 ↗</a></header>
+<div id="view">
+<img id="fresh" alt="Blender 新近景模型在 Unity 中的效果"><img id="old" alt="上一版近景模型在 Unity 中的效果">
+<span class="tag left" id="tagL">上一版</span><span class="tag right" id="tagR">Blender 新版</span><div id="bar"></div>
+<input id="slider" aria-label="拖动分界线调整左右图比例" type="range" min="0" max="100" value="44" step="0.25">
+</div>
+<section class="sub">
+<div aria-live="polite"><h2><span id="counter"></span><b id="title"></b></h2><p id="note"></p></div>
+<div class="tools"><button data-pos="100">上一版</button><button data-pos="44">滑动对比</button><button data-pos="0">新版</button></div>
+</section>
+<nav id="shots" aria-label="选择观察位置"></nav>
+<footer><div>Unity 运行画面 · 1920 × 1080 · 同一帧切换模型，隐藏界面与飘雪</div>
+<div><a id="prevFile" target="_blank" rel="noopener">上一版原图 ↗</a><a id="newFile" target="_blank" rel="noopener">新版原图 ↗</a></div></footer>
+</main>
+<script>
+const shots=[
+ [51,'集市石井','比较井沿的积雪厚度、砌石的错缝和立柱上的金属护板。'],
+ [53,'木轴与摇柄','看卷筒两侧的包边、绳索的绕向和摇柄末端的木握把。'],
+ [52,'吊桶与井口','从上方检查桶板厚度、铆接箍带、绳结和桶内水面。'],
+ [55,'井壁侧面','从斜侧光下查看石块倒角、缝隙阴影和垂下的冰凌。'],
+ [42,'三桶堆放','对比横桶的端板、金属环和顺着桶身下垂的积雪。'],
+ [54,'端板与提环','贴近观察桶缘的木材断面、板缝和提环的连接位置。'],
+ [43,'街边单桶','看桶腰的弧度、铁箍边缘和积雪在桶口形成的轮廓。']
+];
+const el=id=>document.getElementById(id),range=el('slider'),modes=document.querySelectorAll('[data-pos]');
+function divide(position){
+ const n=Number(position);
+ range.value=n;el('view').style.setProperty('--x',n+'%');
+ el('bar').hidden=n===0||n===100;
+ el('tagL').style.visibility=n<19?'hidden':'visible';
+ el('tagR').style.visibility=n>77?'hidden':'visible';
+ for(const btn of modes)btn.setAttribute('aria-pressed',btn.dataset.pos==='44'?n>0&&n<100:n===Number(btn.dataset.pos));
+}
+let current=0;
+function select(index){
+ current=(index+shots.length)%shots.length;
+ const [id,title,note]=shots[current];
+ el('old').src=el('prevFile').href=id+'-before.jpg';
+ el('fresh').src=el('newFile').href=id+'-after.jpg';
+ el('counter').textContent=String(current+1).padStart(2,'0')+' / 07';
+ el('title').textContent=title; el('note').textContent=note;
+ Array.from(el('shots').children).forEach((b,k)=>k===current?b.setAttribute('aria-current','true'):b.removeAttribute('aria-current'));
+}
+shots.forEach(([id,label],i)=>{
+ const btn=document.createElement('button'),img=document.createElement('img');
+ img.src=id+'-after.jpg';img.alt='';btn.append(img,label);btn.onclick=()=>select(i);el('shots').appendChild(btn);
+});
+for(const btn of modes)btn.onclick=()=>divide(btn.dataset.pos);
+range.oninput=()=>divide(range.value);
+range.onpointerdown=e=>{range.setPointerCapture(e.pointerId);move(e)};
+function move(e){
+ const r=range.getBoundingClientRect();
+ divide(Math.min(100,Math.max(0,(e.clientX-r.left)/r.width*100)));
+}
+range.onpointermove=e=>{if(range.hasPointerCapture(e.pointerId))move(e)};
+document.addEventListener('keydown',e=>{
+ if(e.target===range||e.altKey||e.ctrlKey||e.metaKey)return;
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();select(current+(e.key==='ArrowLeft'?-1:1))}
+});
+select(0);divide(44);
+</script></html>

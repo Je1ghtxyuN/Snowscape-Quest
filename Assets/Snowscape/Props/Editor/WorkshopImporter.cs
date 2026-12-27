@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace Snowscape.Props.Editor
 {
-    [ScriptedImporter(1, "winterprops")]
+    [ScriptedImporter(2, "winterprops")]
     public sealed class WorkshopImporter : ScriptedImporter
     {
         private const string Models = "Assets/场景文件/Lowpoly Style/Shared FBX Meshes/";
@@ -39,6 +39,8 @@ namespace Snowscape.Props.Editor
                     .OrderByDescending(x => x.vertexCount).FirstOrDefault();
                 if (!original) { context.LogImportError("Missing source mesh " + path); continue; }
                 string key = Path.GetFileNameWithoutExtension(path);
+                if (key is "SnowyWell" or "SnowyBarrel1" or "SnowyBarrels3")
+                    AddDetail(context, key, original.bounds.center);
                 for (int level = 0; level < 2; level++)
                 {
                     var builder = new PropMesh();
@@ -53,6 +55,31 @@ namespace Snowscape.Props.Editor
                     context.AddObjectToAsset(mesh.name,mesh);
                 }
             }
+        }
+
+        private static void AddDetail(AssetImportContext context, string key, Vector3 sourceCenter)
+        {
+            string path = Folder + "Editor/Blender/" + key + ".fbx";
+            context.DependsOnArtifact(path);
+            var source = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+            if (!source || source.subMeshCount != 1 || !source.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color))
+            {
+                context.LogImportError("Expected one vertex-coloured mesh in " + path);
+                return;
+            }
+
+            // Only this copy ships. The FBX, Blender sources and material slots stay out of the player.
+            var detail = Object.Instantiate(source);
+            detail.name = key + "_Detail";
+            if (key == "SnowyBarrels3")
+            {
+                // The horizontal stack is authored around its centre, unlike the offset Arctic prefab.
+                var vertices = detail.vertices;
+                for (int i = 0; i < vertices.Length; i++) vertices[i] += sourceCenter;
+                detail.vertices = vertices;
+                detail.RecalculateBounds();
+            }
+            context.AddObjectToAsset(detail.name, detail);
         }
     }
 }

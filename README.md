@@ -80,11 +80,33 @@ Designed as a complementary therapy tool for burn injury rehabilitation. The gam
 | --- | --- |
 | `AlpineFir.snowfir` | 三种雪松、两种枯树、倒木和树桩，分别提供三档网格。针叶、积雪和切端年轮在导入时生成。 |
 | `Lodge.cabin` | 四种房屋各有近远两档。窗光按建筑位置和窗格变化，木屋保留正面与侧面入口。 |
-| `Workshop.winterprops` | 为木桶、手推车、集市摊位、石井、路牌、木桩、栈桥、帐篷和营火导入 19 种模型。每种有近远两档，单个物件的木板、金属件和积雪共用一个子网格。 |
+| `Workshop.winterprops` | 为木桶、手推车、集市摊位、石井、路牌、木桩、栈桥、帐篷和营火导入 19 种模型。石井、单桶和三桶堆使用三档细节，其余使用两档。每一档只有一个子网格。 |
 | `Ridge.snowrelief` | 依据原 FBX 轮廓生成岩石、悬崖、浮冰、石墙和铺地。表面结合项目内的 ROCK-07 岩石贴图、PureNature 雪面法线和风纹，按坡度与凹陷分配积雪。 |
 | `WinterSky.mat` | 采用工程自带的日间天空立方图，在地平线与场景雾色过渡。主光阴影距离在 Performance 和 Quality 配置中分别为 33 和 60 米。 |
 
 `Snowfall` 在两个正式场景中替换旧的分区降雪，近景上限 580、远景上限 1330，低画质取 76%。世界坐标中的雪花会在近眼处淡出。撞击雪粉、雪地脚印与空间撞击音分别最多保留 224 个粒子、28 枚脚印和 6 个音源。这些数字是配置上限，实际性能需在目标设备上测量。
+
+### Blender 近景道具
+
+靠近集市石井和木桶时，Unity 会切换到 Blender 制作的近景网格。原有两档模型继续用于中、远景，碰撞体和交互保留在原物体上。下表列出每个实例各档的三角面数。
+
+| 可编辑源文件 | 近景 | 中景 | 远景 |
+| --- | ---: | ---: | ---: |
+| [石井](Art/Blender/SnowyWell.blend) | 14,682 | 4,580 | 516 |
+| [单桶](Art/Blender/SnowyBarrel1.blend) | 4,456 | 1,564 | 180 |
+| [三桶堆](Art/Blender/SnowyBarrels3.blend) | 14,176 | 4,956 | 540 |
+
+可在本地打开 [7 组同机位对比](Docs/Snowscape/Blender/index.html)，拖动分界线检查 Unity 运行画面。拍摄时关卡为 D 组，同一帧切换网格，隐藏界面与飘雪。另有 [Blender Cycles 棚拍预览](Docs/Snowscape/Blender/studio.jpg)，灯光和材质预览与游戏不同。
+
+![上一版与 Blender 精修版在 Unity 中的画面](Docs/Snowscape/Blender/compare.png)
+
+工程已包含 FBX，打开 Unity 无需安装 Blender。修改源文件后，在仓库根目录使用 Blender 5.3 重新导出。以下命令只更新石井，去掉末尾的 `-- SnowyWell` 可导出全部三款。
+
+```powershell
+blender --background --factory-startup --python-exit-code 1 --python Art/Blender/export_workshop.py -- SnowyWell
+```
+
+导出器合并可见网格，应用修改器与父级变换，保留 UV、分离法线和每个面的材质类别。材质的自定义整数属性 `finish` 对应 `PropMesh.cs` 中的 `Finish`。导出器把短距离环境遮蔽和底色写入顶点 RGB，把材质编号写入 Alpha。Unity 导入时为三桶堆补回原始轴心偏移，三种道具共用现有的 Workshop 着色器。修改后可在 Unity 的 `Tools / Snowscape / Validate assets and game rules` 检查材质编号、网格范围与面数。
 
 ### 查看水面和道具
 

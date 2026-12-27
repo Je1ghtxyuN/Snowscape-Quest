@@ -50,10 +50,17 @@ namespace Snowscape.Props
                     return draw;
                 }
                 var group = root.AddComponent<LODGroup>();
-                group.SetLODs(new[] {
-                    new LOD(.24f, new[] { Visual(close) }),
-                    new LOD(.002f, new[] { Visual(distant) })
-                });
+                bool extra = parts.TryGetValue(label + "_Detail", out var detail) && detail;
+                var levels = new LOD[extra ? 3 : 2];
+                if (extra)
+                {
+                    // The well's bounds include the buried shaft. Use a higher screen threshold.
+                    float height = label == "SnowyWell" ? .55f : .38f;
+                    levels[0] = new LOD(height, new[] { Visual(detail) });
+                }
+                levels[levels.Length-2] = new LOD(.24f, new[] { Visual(close) });
+                levels[levels.Length-1] = new LOD(.002f, new[] { Visual(distant) });
+                group.SetLODs(levels);
                 group.RecalculateBounds();
                 original.enabled = false;
             }
