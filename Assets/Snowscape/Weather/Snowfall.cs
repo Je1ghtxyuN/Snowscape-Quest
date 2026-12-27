@@ -32,6 +32,7 @@ public sealed class Snowfall : MonoBehaviour
         var go = new GameObject("雪境 · 飘雪与落雪");
         SceneManager.MoveGameObjectToScene(go, scene);
         active = go.AddComponent<Snowfall>();
+        go.AddComponent<Snowscape.ValleyTime>();
         // Take one snapshot before planting. The later passes must not scan the
         // thousand extra LOD renderers the trees create during sceneLoaded.
         active.scenery = FindObjectsByType<MeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
@@ -42,6 +43,8 @@ public sealed class Snowfall : MonoBehaviour
     {
         if (scenery != null)
         {
+            Snowscape.ValleyScenery.Apply(gameObject.scene, scenery);
+            Snowscape.Hearth.Apply(gameObject.scene, scenery);
             Snowscape.Cabins.WinterCabins.Apply(gameObject.scene, scenery);
             Snowscape.Props.WinterProps.Apply(gameObject.scene, scenery);
             reliefMaterials = Snowscape.Landscape.AlpineRelief.Apply(gameObject.scene, scenery);

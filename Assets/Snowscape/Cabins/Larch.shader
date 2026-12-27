@@ -23,6 +23,8 @@ Shader "Snowscape/Weathered Larch"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
             TEXTURE2D(_Fiber); SAMPLER(sampler_Fiber);
+            float _ValleyNight;
+            float4 _ValleySun;
             struct Vertex
             {
                 float3 p : POSITION;
@@ -82,9 +84,14 @@ Shader "Snowscape/Weathered Larch"
                 half4 grain = SAMPLE_TEXTURE2D(_Fiber, sampler_Fiber, uv * .42);
                 half4 patina = SAMPLE_TEXTURE2D(_Fiber, sampler_Fiber, (p.xz + float2(.51,.88)*p.y) * .135);
                 half snow = 0;
+                half metal = 0;
+                half night = saturate(_ValleyNight);
+                half lamps = smoothstep(.02h,.38h,night + .18h*_ValleySun.w);
                 half3 glazing = 0;
                 half bump = 0;
-                // Vertex alpha encodes wood, masonry, snow and glazed panes.
+                half3 bounce = 0;
+                // Alpha bytes 0-48 carry porch lamp falloff on timber. The other
+                // finishes use fixed IDs so the same pass covers the entire lodge.
                 if (input.tint.a < .2h)
                 {
                     half streak = SAMPLE_TEXTURE2D(_Fiber,sampler_Fiber,uv * float2(.19,.6)).r;
@@ -95,8 +102,9 @@ Shader "Snowscape/Weathered Larch"
                     tint *= (.30h + 1.20h*grain.r + .20h*soot) *
                             (.55h + .72h*streak + .21h*patina.b + .09h*grain.a);
                     bump = (grain.r - .5h) * .37h + (streak - .47h)*.16h;
+                    bounce = half3(.59h,.196h,.046h) * (lamps * input.tint.a * 5.31h);
                 }
-                else if (input.tint.a < .5h)
+                else if (input.tint.a < .41h)
                 {
                     float2 block = uv * float2(1.63,3.37);
                     block.x += floor(block.y)*.5;
@@ -108,11 +116,23 @@ Shader "Snowscape/Weathered Larch"
                     tint *= (.51h + grain.g*.54h + .36h*stain + .16h*patina.b) * lerp(.53h,1.h,mortar);
                     bump = (grain.g-.5h)*.32h + (.8h-mortar)*.18h;
                 }
-                else if (input.tint.a < .85h)
+                else if (input.tint.a < .5h)
+                {
+                    // Split stone with real recessed joints.
+                    tint *= .53h + .59h*grain.g + .26h*patina.g + .1h*grain.a;
+                    bump = (grain.g-.5h)*.32h;
+                }
+                else if (input.tint.a < .75h)
                 {
                     tint *= .85h + .2h*patina.b + .08h*grain.a;
                     snow = 1;
                     bump = (grain.g-.5h)*.07h;
+                }
+                else if (input.tint.a < .85h)
+                {
+                    metal = 1;
+                    tint *= .72h + .32h*grain.g + .18h*patina.b;
+                    bump = (grain.g-.5h)*.09h;
                 }
                 else
                 {
@@ -121,16 +141,23 @@ Shader "Snowscape/Weathered Larch"
                     half3 viewDir = GetWorldSpaceNormalizeViewDir(p);
                     half rim = 1.h-saturate(dot(viewDir,n));
                     half frost = smoothstep(.76h,1.04h,max(arch.x,arch.y)+grain.g*.18h);
-                    half reflection = smoothstep(.3h,.7h,uv.y + .14h*viewDir.y + .18h*(patina.b-.5h));
-                    half3 sky = lerp(half3(.023,.039,.058),half3(.113,.175,.225),reflection);
-                    sky *= .68h + rim*rim + .43h*patina.b;
-                    half3 fire = lerp(half3(1,.298,.072),half3(1,.75,.425),input.room.y);
-                    half power = (.33h + .92h*input.room.z) * (tint.r < .65h ? .63h : 1.h);
-                    half curtain = 1.h - smoothstep(.35h,.71h,uv.x + .11h*uv.y)*step(.72h,input.room.z)*.46h;
-                    half lit = step(.245h,input.room.x);
-                    glazing = sky*(1.h-lit*.81h) + lit*fire*power*curtain*shade*(.78h+.37h*grain.b);
-                    glazing = lerp(glazing,half3(.58,.65,.69),.27h*frost);
-                    if (input.tint.a < .95h) glazing = tint * shade * 1.65h;
+                    half horizon = smoothstep(-.13h,.16h,-viewDir.y + .18h*(patina.b-.5h));
+                    half3 sky = lerp(half3(.044,.055,.07),half3(.135,.201,.26),horizon);
+                    sky *= (.62h + rim*rim + .43h*patina.b) * (1.h - .92h*night);
+                    // Shift the fabric behind the pane with the view, keeping the
+                    // edge frost and sash fixed to the glass in both eyes.
+                    float side = dot(viewDir.xz, float2(n.z,-n.x));
+                    float behind = uv.x - .13*side / max(.32,1.-rim);
+                    half pleats = SAMPLE_TEXTURE2D(_Fiber, sampler_Fiber, float2(.04*uv.y, .22*behind)).r;
+                    half drape = smoothstep(.27h,.39h,abs(behind-.5h)+.15h*uv.y-.09h*input.room.y);
+                    half curtain = lerp(1.h,.34h+.57h*pleats,drape);
+                    half3 fire = lerp(half3(1,.294,.069),half3(1,.63,.263),input.room.y);
+                    half power = (.43h + 1.21h*input.room.z) * (tint.r < .65h ? .63h : 1.h);
+                    half lit = step(.245h,input.room.x) * lamps;
+                    glazing = sky*(1.h-lit*.55h) + lit*fire*power*curtain*shade*(.78h+.37h*grain.b);
+                    glazing = lerp(glazing,half3(.53,.61,.69)*(1.h-.92h*night),.24h*frost);
+                    if (input.tint.a < .95h)
+                        glazing = sky*.54h + tint * shade * (2.7h*lamps);
                 }
                 n = normalize(n + half3(bump * n.z, bump * .67h, -bump * n.x));
                 #if defined(_MAIN_LIGHT_SHADOWS_SCREEN)
@@ -142,9 +169,12 @@ Shader "Snowscape/Weathered Larch"
                 half3 key = sun.color * (sun.shadowAttenuation * sun.distanceAttenuation);
                 half3 view = GetWorldSpaceNormalizeViewDir(p);
                 half glint = pow(saturate(dot(n, SafeNormalize(view+sun.direction))), 43.h);
-                half3 color = tint * (max(input.skyFog.rgb, half3(.13,.15,.18)) +
+                half3 fill = max(input.skyFog.rgb, half3(.13,.157,.215)*(1.h-.72h*night));
+                half3 color = tint * (fill + bounce +
                                   key * saturate(dot(n,sun.direction)+snow*.1h));
-                color += key * glint * (.018h + snow*.052h);
+                color += key * glint * (.018h + snow*.052h + metal*.35h);
+                half rimMetal = 1.h - saturate(dot(view,n));
+                color += metal * fill * (.07h + .25h*rimMetal*rimMetal);
                 color = lerp(color, glazing, step(.85h,input.tint.a));
                 return half4(MixFog(color, input.skyFog.a), 1);
             }

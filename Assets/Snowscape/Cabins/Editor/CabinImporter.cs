@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEditor.AssetImporters;
@@ -8,7 +8,7 @@ using V = UnityEngine.Vector3;
 
 namespace Snowscape.Cabins.Editor
 {
-    [ScriptedImporter(4, "cabin")]
+    [ScriptedImporter(5, "cabin")]
     public sealed class CabinImporter : ScriptedImporter
     {
         [System.Serializable]
@@ -27,10 +27,11 @@ namespace Snowscape.Cabins.Editor
             ctx.AddObjectToAsset("Fiber", fiber);
             ctx.AddObjectToAsset("Lodge", material);
             ctx.SetMainObject(material);
+            var lodges = new ValleyLibrary(ctx, "Lodges");
             for (int style = 0; style < 4; style++)
                 for (int lod = 0; lod < 2; lod++)
                 {
-                    var mesh = new Carpenter(style, lod, seed).Build();
+                    var mesh = lod == 0 ? lodges.Get($"Lodge{style}_0") : new Carpenter(style, lod, seed).Build();
                     ctx.AddObjectToAsset(mesh.name, mesh);
                 }
         }

@@ -25,6 +25,7 @@ Shader "Snowscape/Winter Workshop"
 
             TEXTURE2D_ARRAY(_Surfaces); SAMPLER(sampler_Surfaces);
 
+            float _ValleyNight;
             struct App
             {
                 float4 p : POSITION;
@@ -104,7 +105,8 @@ Shader "Snowscape/Winter Workshop"
                 Light light=GetMainLight(shadow);
                 half3 key=light.color*light.shadowAttenuation*light.distanceAttenuation;
                 half diffuse=saturate(dot(n,light.direction)+frost*.075h);
-                half3 ambient=max(half3(.115,.132,.16),i.sky.rgb);
+                half daylight=1-.72h*saturate(_ValleyNight);
+                half3 ambient=max(half3(.115,.132,.16)*daylight,i.sky.rgb);
                 half3 lit=base*(ambient+key*diffuse)*(1-.46h*metal);
                 half3 h=SafeNormalize(light.direction+eye);
                 half shine=pow(saturate(dot(n,h)),lerp(9.h,138.h,gloss*gloss));
@@ -113,7 +115,7 @@ Shader "Snowscape/Winter Workshop"
                 lit+=shine*key*diffuse*spec*(.46h+3.4h*gloss);
                 half horizon=saturate(reflect(-eye,n).y*2+.48h);
                 half3 env=lerp(half3(.09,.095,.105),half3(.55,.73,.94),horizon);
-                lit+=env*(metal*gloss)*lerp(spec,.73h,rim*rim);
+                lit+=env*daylight*(metal*gloss)*lerp(spec,.73h,rim*rim);
                 lit+=i.response.z*half3(1.7h,.23h,.022h)*smoothstep(.34h,.7h,detail.r);
                 return half4(MixFog(lit,i.sky.a),1);
             }

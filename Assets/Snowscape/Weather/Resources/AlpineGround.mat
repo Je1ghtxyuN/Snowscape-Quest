@@ -23,6 +23,10 @@ Material:
   m_SavedProperties:
     serializedVersion: 3
     m_TexEnvs:
+    - _Porches:
+        m_Texture: {fileID: 2800000, guid: 95217fd39af34b6cb5cd9d0534b33111, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _Snow:
         m_Texture: {fileID: 2800000, guid: 8b20e35a7b0cdff438a1ef183e0367d7, type: 3}
         m_Scale: {x: 1, y: 1}

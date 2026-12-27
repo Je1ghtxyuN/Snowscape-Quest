@@ -10,7 +10,8 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 internal static class SnowscapeRenderChecks
 {
     private const int Width = 1832, Height = 1920, Warmup = 6, Samples = 25, Batch = 3;
-    private const string Folder = "Logs/SnowscapeBench";
+    private static readonly bool Night = Array.IndexOf(Environment.GetCommandLineArgs(), "-snowNight") >= 0;
+    private static readonly string Folder = Night ? "Logs/SnowscapeBench/Night" : "Logs/SnowscapeBench";
     private static readonly string[] Profiles = { "Ultra", "PCVR", "PCVR", "Ultra", "PCVR", "Ultra", "Ultra", "PCVR" };
     private static readonly double[] durations = new double[Samples];
     private static readonly Vector3[] positions =
@@ -46,6 +47,18 @@ internal static class SnowscapeRenderChecks
         {
             var game = GameRoundManager.Instance;
             if (!game || !game.IsWaiting || !SnowMenu.Get().Ready) return false;
+            if (Night)
+            {
+                UnityEngine.Object.FindObjectOfType<Snowscape.ValleyTime>().SetHour(22);
+                // Include the lit village, a sky-heavy view and the live campfire.
+                positions[1] = new Vector3(-69, 13, 100);
+                targets[1] = new Vector3(-108, 23, 141);
+                positions[2] = new Vector3(18, 7, 55);
+                targets[2] = new Vector3(-4, 15, 75);
+                positions[3] = new Vector3(56.05f, 4.78f, -113.82f);
+                targets[3] = new Vector3(59.4f, 4.2f, -112.75f);
+                Debug.Log("[Valley] Night benchmark at 22:00");
+            }
             game.SkipIntro();
             readyFrame = Time.frameCount + 45;
             return false;

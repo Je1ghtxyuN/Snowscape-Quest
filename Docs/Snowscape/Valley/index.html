@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雪境奇遇 · 山谷光影</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--muted:#95afc0;--paper:#ecf2f7;--line:#284151;--accent:#8de6d3}
+body{margin:0;background:#09141e;color:var(--paper);font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+main{width:min(96%,1340px);margin:auto;padding:16px 12px 28px}
+header,.bar,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:0 0 14px;border-bottom:1px solid var(--line)}
+.logo{color:var(--accent);width:37px}
+h1{font-size:19px;font-weight:600;letter-spacing:.1em;margin:0}
+small{font-size:11px;letter-spacing:.19em;font-weight:500;color:var(--muted)}
+.bar{margin:17px 0 14px}
+h2{font-size:22px;line-height:1.3;font-weight:520;margin:0}
+.count{font-variant-numeric:tabular-nums;letter-spacing:.12em;color:var(--muted);font-size:12px}
+nav,header small,.spacer{margin-left:auto}
+nav{gap:4px}
+button,a{appearance:none;border:0;border-radius:6px;background:transparent;font:inherit;cursor:pointer;text-decoration:none;color:var(--muted);padding:6px 13px;transition:background .18s,color .18s}
+a:hover,button:hover{color:white;background:#203544}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+nav button[aria-pressed="true"]{background:#183f44;color:#a7f9e4}
+nav button span{margin-left:6px;font:12px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;opacity:.85}
+button.arrow{padding:1px 12px;font-size:22px;border:1px solid var(--line)}
+#view{aspect-ratio:16/9;position:relative;background:#132633;overflow:hidden;border-radius:8px;--split:50%}
+#view img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;pointer-events:none}
+#old{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+#view:not(.compare) .split{display:none}
+input[type=range]{opacity:0;cursor:ew-resize;width:100%;height:100%;position:absolute;margin:0;touch-action:pan-y}
+#line{position:absolute;top:0;bottom:0;left:var(--split);background:#fff;width:2px;pointer-events:none}
+#line:after{content:"↔";font-size:22px;border:1px solid white;border-radius:100%;background:#14293cbb;position:absolute;top:50%;left:0;transform:translate(-50%,-50%);width:37px;text-align:center}
+#view:focus-within{outline:2px solid var(--accent)}
+.tag{position:absolute;top:16px;font-size:13px;background:#041119ac;padding:4px 12px;border-radius:4px;pointer-events:none}
+#caption{color:var(--muted);font-size:13px;line-height:1.6}
+#open{font-size:14px;color:var(--accent)}
+#strip{display:grid;grid-template-columns:repeat(6,1fr);gap:15px 12px;margin-top:16px}
+#strip button{overflow:hidden;padding:0;position:relative;text-align:left;color:#d9e3ec}
+#strip button img{display:block;width:100%;aspect-ratio:16/9;border-radius:6px}
+#strip span{font-size:13px;display:block;padding:5px 2px}
+#strip b{position:absolute;right:5px;top:5px;background:#09141ebd;color:white;font-size:11px;padding:2px 7px;border-radius:4px;font-weight:450}
+#strip button[aria-current="true"]{color:var(--accent)}
+#strip button[aria-current="true"] img{outline:2px solid var(--accent);outline-offset:-2px}
+footer{padding:12px 0;border-bottom:1px solid var(--line);gap:6px}
+#compare{border:1px solid #3e6973;color:var(--accent);font-size:14px}
+#compare[aria-pressed="true"]{background:#1e454a}
+@media(max-width:920px){#strip{grid-template-columns:repeat(4,1fr)}}
+@media(max-width:760px){main{width:100%}header small{font-size:9px;letter-spacing:.11em}.bar{gap:10px}nav{width:100%;justify-content:space-between}nav button{flex:1;padding:7px 1px;font-size:14px;background:#10232f}nav button span{font-size:11px}h2{font-size:19px;margin-right:auto}#caption{order:3;flex-basis:100%}#strip{grid-template-columns:repeat(2,1fr);gap:8px}.tag{top:8px;padding:3px 6px;font-size:11px}#open{margin-left:auto}header{gap:8px}#line:after{font-size:18px;width:30px}}
+</style>
+<main>
+<header><svg class="logo" viewBox="0 0 48 36" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 30 17 9l9 12L35 6l12 24H1Zm8-10 8-3 6 3m8-7 5 2 3-2M16 30l7-10"/><circle cx="7" cy="7" r="3"/></svg>
+<h1>雪境奇遇</h1><small>SNOWSCAPE / UNITY PCVR</small></header>
+<div class="bar">
+<span id="count" class="count"></span><h2 id="title" aria-live="polite"></h2>
+<button class="arrow" aria-label="上一个机位" id="prev">‹</button><button class="arrow" aria-label="下一个机位" id="next">›</button>
+<nav aria-label="光照时刻"><button>正午<span>12:00</span></button><button>日落<span>17:15</span></button><button>极光<span>22:00</span></button></nav>
+</div>
+<div id="view">
+<img id="photo" alt="">
+<img id="old" class="split" alt="">
+<div id="line" class="split"></div><span class="split tag" style="left:12px">原版</span><span id="newTag" class="split tag" style="right:12px">新版</span>
+<input type="range" class="split" min="0" max="100" value="50" aria-label="原版与新版分界位置">
+</div>
+<footer>
+<button id="compare" aria-pressed="false">与原版对比</button>
+<div id="caption">Unity 游戏实拍 · A 组水环境 · 1600 × 900</div>
+<a class="spacer" id="open" target="_blank" rel="noopener">查看原图 ↗</a>
+</footer><div id="strip" aria-label="机位列表"></div>
+</main>
+<script>
+const shots=[["hamlet","钟楼与山脊"],["mist","河湾月升"],["homestead","雪地木屋"],["plaza","市集广场"],["heights","俯瞰村镇"],["glacier","冰屋与街巷"],["overture","林边岔道"],["quay","西岸码头"],["fire4","山脚营地"],["bastion","城堡门楼"],["castlewide","城堡全貌"],["vault","城堡宝箱"],["open","开盖姿态测试"],["v07","入镇石路",1],["river3","河湾与栈桥",1],["pines2","林间瀑布",1],["stall9","果蔬摊位",1],["ct11","载货手推车",1],["well13","石井与吊桶",1],["fire3","炭火与余烬",1],["gate","城门近景",1],["barrel12","雪顶木桶"],["cart10","木轮与铁箍"],["tent6","帆布帐篷"],["woods3","松针与积雪"],["boulder","岩石与雪壳"],["lagoon","冰岸木桥"]];
+const $=q=>document.querySelector(q),times=['正午','日落','极光夜景'];
+const url=(id,i)=>'views/'+id+'_'+i+'.jpg';
+let slot=0,mode=2,compare=false;
+const range=$('input'),view=$('#view'),hours=[...document.querySelectorAll('nav button')];
+const thumbs=shots.map(([id,name,archive],i)=>{
+ const b=document.createElement('button');
+ b.innerHTML='<img loading="lazy" alt="" src="'+url(id,0)+'"><span>'+name+'</span>'+(archive?'<b>对比</b>':'');
+ b.onclick=()=>{slot=i;compare=!!archive;if(compare)mode=0;render();window.scrollTo(0,0)};
+ $('#strip').appendChild(b);
+ return b;
+});
+function render(){
+ const [id,name,archive]=shots[slot];
+ if(!archive)compare=false;
+ $('#count').textContent=String(slot+1).padStart(2,'0')+' / '+shots.length;
+ $('#title').textContent=name;
+ $('#photo').alt=name+' · '+times[mode];
+ $('#photo').src=$('#open').href=url(id,mode);
+ $('#compare').hidden=!archive;
+ $('#compare').setAttribute('aria-pressed',compare);
+ $('#compare').textContent=compare?'退出对比':'与原版对比';
+ view.classList.toggle('compare',compare);
+ if(compare){
+   $('#old').src='original/'+id+'.png';
+   $('#old').alt=name+' · 旧版日景';
+   $('#newTag').textContent='新版 · '+times[mode];
+   range.value=50;view.style.setProperty('--split','50%');
+ }
+ $('#caption').textContent=id==='open'?'Unity 骨骼测试 · 仅在拍摄时手动转动原铰链':compare?'左侧为历史日景，拖动分界线查看同机位变化。':'Unity 实拍 · A 组水环境 · 1600 × 900';
+ thumbs.forEach((b,i)=>b.setAttribute('aria-current',i===slot));
+ hours.forEach((b,i)=>b.setAttribute('aria-pressed',i===mode));
+}
+range.oninput=()=>view.style.setProperty('--split',range.value+'%');
+$('#compare').onclick=()=>{compare=!compare;if(compare)mode=0;render()};
+hours.forEach((b,i)=>b.onclick=()=>{mode=i;render()});
+function move(n){slot=(slot+n+shots.length)%shots.length;render()}
+$('#prev').onclick=()=>move(-1);$('#next').onclick=()=>move(1);
+document.addEventListener('keydown',e=>{
+ if(e.target===range||e.altKey||e.ctrlKey||e.metaKey)return;
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){move(e.key==='ArrowLeft'?-1:1);e.preventDefault()}
+ if(['1','2','3'].includes(e.key)){mode=+e.key-1;render()}
+});
+render();
+</script>
+</html>

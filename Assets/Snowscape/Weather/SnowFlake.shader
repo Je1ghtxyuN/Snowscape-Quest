@@ -25,6 +25,7 @@ Shader "Snowscape/Drifting Snow"
             CBUFFER_START(UnityPerMaterial)
                 float _Powder, _Near, _Far;
             CBUFFER_END
+            float _ValleyNight;
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -49,6 +50,7 @@ Shader "Snowscape/Drifting Snow"
                 o.positionCS = TransformWorldToHClip(world);
                 o.uv = v.uv;
                 o.color = v.color;
+                o.color.rgb *= lerp(half3(1,1,1),half3(.18,.31,.51),_ValleyNight);
                 // 近眼淡出，避免雪花在左右眼前突然闪过。远景在发射盒边缘之前淡出。
                 o.color.a *= smoothstep(_Near, _Near + 0.9, d) * (1.0 - smoothstep(_Far * 0.63, _Far, d));
                 return o;

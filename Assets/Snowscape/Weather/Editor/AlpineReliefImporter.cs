@@ -11,7 +11,7 @@ namespace Snowscape.Landscape.Editor
 {
     // Bake once from the authored FBX contours. Static batching discards individual
     // mesh coordinates in players, so we never try to read or subdivide them there.
-    [ScriptedImporter(1, "snowrelief")]
+    [ScriptedImporter(2, "snowrelief")]
     public sealed class AlpineReliefImporter : ScriptedImporter
     {
         public override void OnImportAsset(AssetImportContext context)
@@ -19,6 +19,7 @@ namespace Snowscape.Landscape.Editor
             var source = new TextAsset(File.ReadAllText(context.assetPath)) { name = "Ridge" };
             context.AddObjectToAsset("Recipe", source);
             context.SetMainObject(source);
+            var terrain = new ValleyLibrary(context, "Terrain");
             foreach (var line in source.text.Split('\n'))
             {
                 if (string.IsNullOrWhiteSpace(line) || line.StartsWith("#")) continue;
@@ -28,18 +29,15 @@ namespace Snowscape.Landscape.Editor
                 var mesh = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().OrderByDescending(m => m.vertexCount).FirstOrDefault();
                 if (!mesh) { context.LogImportError("Missing landform " + path); continue; }
                 var name = Path.GetFileNameWithoutExtension(path);
+                var high = terrain.Get(name + "_0");
+                context.AddObjectToAsset(high.name, high);
+                int passes = int.Parse(fields[1]) - 2;
+                if (passes < 0) continue;
                 float displacement = float.Parse(fields[2], System.Globalization.CultureInfo.InvariantCulture);
                 var grid = new Surface(mesh, name, displacement);
-                int passes = int.Parse(fields[1]);
-                for (int detail = 0; detail <= passes; detail++)
-                {
-                    if (detail == passes || detail == passes - 2)
-                    {
-                        var lod = grid.Bake(name + (detail == passes ? "_0" : "_1"));
-                        context.AddObjectToAsset(lod.name, lod);
-                    }
-                    if (detail < passes) grid.Split();
-                }
+                for (int detail = 0; detail < passes; detail++) grid.Split();
+                var low = grid.Bake(name + "_1");
+                context.AddObjectToAsset(low.name, low);
             }
         }
 

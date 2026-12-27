@@ -7,7 +7,7 @@ using V = UnityEngine.Vector3;
 
 namespace Snowscape.Forest.Editor
 {
-    [ScriptedImporter(4, "snowfir")]
+    [ScriptedImporter(5, "snowfir")]
     public sealed class FirImporter : ScriptedImporter
     {
         public override void OnImportAsset(AssetImportContext ctx)
@@ -29,10 +29,12 @@ namespace Snowscape.Forest.Editor
             timber.SetTexture("_MainTex", endgrain);
             timber.SetFloat("_Smoothness", .12f);
             ctx.AddObjectToAsset("FirEndgrain", timber);
+            var trees = new ValleyLibrary(ctx, "Forest");
             for (int shape = 0; shape < 7; shape++)
             for (int level = 0; level < 3; level++)
             {
-                Mesh mesh = new FirBuilder(seed + shape * 177, shape, level).Build();
+                Mesh mesh = level == 0 ? trees.Get($"Fir{shape}_0")
+                    : new FirBuilder(seed + shape * 177, shape, level).Build();
                 ctx.AddObjectToAsset(mesh.name, mesh);
             }
         }

@@ -78,6 +78,7 @@ public static class SnowscapeChecks
                 Resources.LoadAll<Material>("Snowscape/Lodge").Any(m => m.shader && !ShaderUtil.ShaderHasError(m.shader)),
                 "Missing house models or surface.");
         CheckWorkshop();
+        CheckValley();
         var ridges = Resources.LoadAll<Mesh>("Ridge");
         Require(ridges.Length == 17 && ridges.All(m => m.vertexCount > 10 &&
                 m.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color)), "Incomplete terrain relief.");
@@ -431,10 +432,83 @@ public static class SnowscapeChecks
         Debug.Log($"[Workshop] PASS {sources.Length} variants, {meshes.Count} meshes, one shared surface.");
     }
 
+    private static void CheckValley()
+    {
+        var library = new[] { "Ridge", "Snowscape/AlpineFir", "Snowscape/Lodge", "Snowscape/Workshop", "Snowscape/Valley" }
+            .SelectMany(path => Resources.LoadAll<Mesh>(path)).ToDictionary(m => m.name);
+        int count = 0;
+        foreach (string family in new[] { "Forest", "Lodges", "Market", "Terrain", "Landmarks" })
+        {
+            var path = "Assets/Snowscape/Valley/Editor/Models/" + family + ".fbx";
+            var objects = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().ToArray();
+            Require(objects.Length > 0, "Missing Blender file " + path);
+            foreach (var source in objects)
+            {
+                Require(source.name.StartsWith("V_", StringComparison.Ordinal), "Unexpected mesh in " + path);
+                string key = source.name.Substring(2);
+                Require(library.TryGetValue(key, out var mesh) && mesh.vertexCount == source.vertexCount &&
+                    mesh.bounds == source.bounds && mesh.subMeshCount == source.subMeshCount &&
+                    mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Normal) &&
+                    mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color), "Stale or incomplete mesh " + key);
+                for (int s = 0; s < mesh.subMeshCount; s++)
+                    Require(mesh.GetIndexCount(s) > 0 && mesh.GetIndexCount(s) == source.GetIndexCount(s),
+                        "Empty or reordered material slot on " + key);
+                count++;
+            }
+        }
+        var chest = library["TreasureChest"];
+        var weights = chest.boneWeights;
+        Require(chest.subMeshCount == 1 && chest.bindposes.Length == 2 &&
+                weights.Length == chest.vertexCount && weights.All(w => w.weight0 == 1f) &&
+                weights.Any(w => w.boneIndex0 == 0) && weights.Any(w => w.boneIndex0 == 1),
+                "Unbound chest lid or box.");
+        Require(count == 54 && library["Igloo"].subMeshCount == 3 &&
+            library["PineTree04b_LOD0"].subMeshCount == 3 && library["TreasureCoins"].subMeshCount == 2,
+            "Incomplete valley libraries or lost material slots.");
+        var fire = Resources.Load<Material>("Snowscape/Hearth");
+        Require(fire && !ShaderUtil.ShaderHasError(fire.shader), "Missing hearth shader.");
+        var sky = AssetDatabase.LoadAssetAtPath<Material>("Assets/Snowscape/Weather/WinterSky.mat");
+        Require(sky && !ShaderUtil.ShaderHasError(sky.shader) && sky.GetTexture("_Polar") is Texture2D lut &&
+            lut.width == 3072 && lut.mipmapCount > 1 && lut.wrapModeU == TextureWrapMode.Repeat &&
+            lut.wrapModeV == TextureWrapMode.Clamp && Resources.Load<Material>("AlpineGround").GetTexture("_Porches"),
+            "Missing sky or lamp irradiance map.");
+        Debug.Log($"[Valley] PASS {count} Blender models and sky textures");
+    }
+
+    private static void CheckTime(bool game)
+    {
+        var clock = Object.FindObjectOfType<Snowscape.ValleyTime>();
+        Require(clock && clock.isActiveAndEnabled && Mathf.Approximately(clock.hour, 12) && !clock.cycle,
+            "Unexpected starting hour or missing scene clock.");
+        Color noon = RenderSettings.fogColor;
+        clock.SetHour(17.25f);
+        Require(Shader.GetGlobalVector("_ValleySun").w > .9f && RenderSettings.fogColor.g < noon.g,
+            "Sunset did not affect the light and fog.");
+        clock.SetHour(-2f);
+        Require(Mathf.Approximately(clock.hour, 22) && Shader.GetGlobalFloat("_ValleyNight") > .99f &&
+            Shader.GetGlobalVector("_ValleyMoon").w > 0 && RenderSettings.fogColor.b < noon.b * .5f,
+            "Night lighting or hour wrapping failed.");
+        clock.SetHour(36f);
+        Require(Shader.GetGlobalFloat("_ValleyNight") == 0 && RenderSettings.fogColor == noon, "Failed to restore noon.");
+        if (game)
+        {
+            var live = Object.FindObjectsByType<MeshFilter>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            var chest = Object.FindObjectsOfType<SkinnedMeshRenderer>().Single(r => r.name == "TreasureChest");
+            Require(chest.sharedMesh == Resources.LoadAll<Mesh>("Snowscape/Valley").Single(m => m.name == "TreasureChest") &&
+                chest.bones[0].name == "Bone001" && chest.bones[1].name == "Bone002", "Chest animation binding failed.");
+            foreach (var mesh in Resources.LoadAll<Mesh>("Snowscape/Valley").Where(m => m.name != "TreasureChest"))
+                Require(live.Any(f => f.sharedMesh == mesh && f.TryGetComponent<MeshRenderer>(out var r) &&
+                    r.sharedMaterials.Length == mesh.subMeshCount && r.sharedMaterials.All(m => m)),
+                    "Missing live mesh or material binding on " + mesh.name);
+        }
+        Debug.Log("[Valley] PASS sunset, midnight wrapping, aurora and noon restoration");
+    }
+
     private static void CheckLandscape()
     {
         if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
         var scene = SceneManager.GetActiveScene();
+        CheckTime(scene.path == Game);
         var shaders = new System.Collections.Generic.HashSet<string>();
         foreach (var root in scene.GetRootGameObjects())
         {

@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace Snowscape.Props.Editor
 {
-    [ScriptedImporter(2, "winterprops")]
+    [ScriptedImporter(3, "winterprops")]
     public sealed class WorkshopImporter : ScriptedImporter
     {
         private const string Models = "Assets/场景文件/Lowpoly Style/Shared FBX Meshes/";
@@ -29,6 +29,7 @@ namespace Snowscape.Props.Editor
             context.AddObjectToAsset("Finishes",grain);
             context.AddObjectToAsset("Workshop",surface);
             context.SetMainObject(surface);
+            var market = new ValleyLibrary(context, "Market");
 
             foreach (var line in File.ReadAllLines(context.assetPath))
             {
@@ -39,9 +40,14 @@ namespace Snowscape.Props.Editor
                     .OrderByDescending(x => x.vertexCount).FirstOrDefault();
                 if (!original) { context.LogImportError("Missing source mesh " + path); continue; }
                 string key = Path.GetFileNameWithoutExtension(path);
-                if (key is "SnowyWell" or "SnowyBarrel1" or "SnowyBarrels3")
-                    AddDetail(context, key, original.bounds.center);
-                for (int level = 0; level < 2; level++)
+                bool hasDetail = key is "SnowyWell" or "SnowyBarrel1" or "SnowyBarrels3";
+                if (hasDetail) AddDetail(context, key, original.bounds.center);
+                else
+                {
+                    var close = market.Get(key + "_0");
+                    context.AddObjectToAsset(close.name, close);
+                }
+                for (int level = hasDetail ? 0 : 1; level < 2; level++)
                 {
                     var builder = new PropMesh();
                     bool near = level == 0;

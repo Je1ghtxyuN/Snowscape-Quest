@@ -277,6 +277,8 @@ Shader "Custom/WaterFall"
 			sampler2D _FoamNormal;
 			sampler2D _FoamMask;
 			uniform float4 _CameraDepthTexture_TexelSize;
+			float _ValleyNight;
+			float4 _ValleySun;
 
 
 			inline float4 ASE_ComputeGrabScreenPos( float4 pos )
@@ -483,50 +485,55 @@ Shader "Custom/WaterFall"
 
 				float4 ase_grabScreenPos = ASE_ComputeGrabScreenPos( ScreenPos );
 				float4 ase_grabScreenPosNorm = ase_grabScreenPos / ase_grabScreenPos.w;
-				float temp_output_350_0 = ( _NormalSpeed / 10.0 );
-				float2 appendResult337 = (float2(0.02 , temp_output_350_0));
-				float2 texCoord343 = IN.ase_texcoord7.xy * float2( 1,1 ) + float2( 0,0 );
-				float2 UV32 = texCoord343;
-				float2 temp_output_386_0 = ( UV32 * _NormalScale );
-				float2 panner72 = ( 1.0 * _Time.y * appendResult337 + temp_output_386_0);
-				float3 unpack65 = UnpackNormalScale( tex2D( _NormalMap, panner72 ), _NormalPower );
-				unpack65.z = lerp( 1, unpack65.z, saturate(_NormalPower) );
-				float2 appendResult338 = (float2(-0.02 , ( temp_output_350_0 * 0.7 )));
-				float2 panner73 = ( 1.0 * _Time.y * appendResult338 + temp_output_386_0);
-				float3 unpack66 = UnpackNormalScale( tex2D( _NormalMap, panner73 ), _NormalPower );
-				unpack66.z = lerp( 1, unpack66.z, saturate(_NormalPower) );
-				float temp_output_361_0 = ( _FoamSpeed / 10.0 );
-				float2 appendResult363 = (float2(0.02 , temp_output_361_0));
-				float2 temp_output_345_0 = ( UV32 * _FoamScale );
-				float2 panner213 = ( 1.0 * _Time.y * appendResult363 + temp_output_345_0);
-				float3 unpack239 = UnpackNormalScale( tex2D( _FoamNormal, panner213 ), _NormalPower );
-				unpack239.z = lerp( 1, unpack239.z, saturate(_NormalPower) );
-				float2 appendResult364 = (float2(-0.02 , ( temp_output_361_0 * 0.7 )));
-				float2 panner254 = ( 1.0 * _Time.y * appendResult364 + temp_output_345_0);
-				float temp_output_370_0 = ( IN.ase_color.r - ( tex2D( _FoamMask, panner213 ).r * tex2D( _FoamMask, panner254 ).r ) );
+				// V follows the lip and then runs uphill. Parameterise falling water
+				// by travel time so the streaks stretch as gravity accelerates them.
+				float2 sheet = IN.ase_texcoord7.xy;
+				float fall = 1.0 - sqrt(max(.09, .91 - sheet.y)) + max(0.0, sheet.y - .82) * 1.667;
+				float run = fall + _Time.y * (_NormalSpeed * .173);
+				float surge = fall + _Time.y * (_FoamSpeed * .82);
+				half2 current = UnpackNormal(tex2D(_NormalMap,
+					float2(sheet.x * 1.38, run * .224) * _NormalScale)).xy;
+				float across = sheet.x + current.x * .137;
+				half2 fold = UnpackNormal(tex2D(_NormalMap,
+					float2(across * 3.82, run * .52 + .26) * _NormalScale)).xy;
+				// The foam mask has long, horizontal fibres. Rotate them into the
+				// current, with two rates of descent to keep the spray breaking up.
+				float2 ribbons = float2(surge * 1.36, across * .86) * _FoamScale;
+				float2 spray = float2(surge * 3.21 - fall * .44, across * 3.18 + fold.x * .24) * _FoamScale;
+				half plume = tex2D(_FoamMask, ribbons).r;
+				half bubbles = tex2D(_FoamMask, spray).r;
+				half2 ripples = UnpackNormal(tex2D(_FoamNormal, spray.yx)).xy;
 				float4 ase_screenPosNorm = ScreenPos / ScreenPos.w;
 				ase_screenPosNorm.z = ( UNITY_NEAR_CLIP_VALUE >= 0 ) ? ase_screenPosNorm.z : ase_screenPosNorm.z * 0.5 + 0.5;
 				float screenDepth393 = LinearEyeDepth(SHADERGRAPH_SAMPLE_SCENE_DEPTH( ase_screenPosNorm.xy ),_ZBufferParams);
-				float distanceDepth393 = abs( ( screenDepth393 - LinearEyeDepth( ase_screenPosNorm.z,_ZBufferParams ) ) / ( ( temp_output_370_0 * 5.0 ) ) );
-				float clampResult408 = clamp( ( 1.0 - distanceDepth393 ) , 0.0 , 1.0 );
-				float Foam62 = ( 1.0 - step( ( temp_output_370_0 + clampResult408 ) , ( 1.0 - _FoamPower ) ) );
-				float3 lerpResult237 = lerp( BlendNormal( unpack65 , unpack66 ) , unpack239 , Foam62);
-				float3 Normals81 = lerpResult237;
+				float gap = abs(screenDepth393 - LinearEyeDepth(ase_screenPosNorm.z, _ZBufferParams));
+				half contact = 1.0h - smoothstep(.025, .42 + .93 * bubbles, gap);
+				half impact = 1.0h - smoothstep(.10h, .265h, sheet.y + current.y * .53h);
+				half crest = saturate(IN.ase_color.r * .93h + impact * .57h);
+				half channels = saturate(.5h + 6.4h * current.x + 3.2h * fold.x);
+				half entrained = smoothstep(.18h, .89h, channels * .65h + plume * .61h
+					+ bubbles * .35h - .47h + ripples.y * .32h);
+				half Foam62 = saturate(_FoamPower * (.17h + .72h * entrained
+					+ (.72h * crest + .57h * contact) * (.44h + .54h * bubbles)));
+				half2 delta = (current * 1.9h + fold * 1.52h + ripples * (.32h + .63h * Foam62)) * _NormalPower;
+				float3 Normals81 = normalize(float3(delta, 1));
 				float4 fetchOpaqueVal20 = float4( SHADERGRAPH_SAMPLE_SCENE_COLOR( ( ase_grabScreenPosNorm + float4( ( ( _RefractionPower / 10.0 ) * Normals81 ) , 0.0 ) ).xy ), 1.0 );
 				float4 clampResult21 = clamp( fetchOpaqueVal20 , float4( 0,0,0,0 ) , float4( 1,1,1,0 ) );
 				float4 Refraction60 = clampResult21;
 				float4 blendOpSrc173 = Refraction60;
 				float4 blendOpDest173 = _DepthColor;
 				float4 lerpBlendMode173 = lerp(blendOpDest173,(( blendOpDest173 > 0.5 ) ? ( 1.0 - 2.0 * ( 1.0 - blendOpDest173 ) * ( 1.0 - blendOpSrc173 ) ) : ( 2.0 * blendOpDest173 * blendOpSrc173 ) ),( 1.0 - _DepthColor.a ));
-				float4 lerpResult375 = lerp( ( saturate( lerpBlendMode173 )) , _DepthColor1 , Foam62);
-				float4 Albedo58 = lerpResult375;
-				
-				float3 Albedo = Albedo58.rgb;
+				half3 pool = lerp(half3(.065h,.345h,.361h), saturate(lerpBlendMode173.rgb), .24h);
+				half3 froth = lerp(half3(.81h,.91h,.965h), _DepthColor1.rgb, .29h);
+				float3 Albedo = lerp(pool, froth, Foam62);
 				float3 Normal = Normals81;
-				float3 Emission = 0;
+				// Diffuse skylight scattered through aerated water on the shaded face.
+				half3 scatter = lerp(half3(.16h,.214h,.256h), half3(.24h,.166h,.124h), saturate(_ValleySun.w));
+				scatter = lerp(scatter, half3(.012h,.024h,.044h), saturate(_ValleyNight));
+				float3 Emission = scatter * Albedo * (.67h + .65h * Foam62);
 				float3 Specular = 0.5;
-				float Metallic = _MetallicPower;
-				float Smoothness = _SmoothnessPower;
+				float Metallic = _MetallicPower * (1.0h - Foam62);
+				float Smoothness = _SmoothnessPower * lerp(.69h, .24h, Foam62);
 				float Occlusion = 1;
 				float Alpha = 1;
 				float AlphaClipThreshold = Foam62;

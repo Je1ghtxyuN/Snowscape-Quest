@@ -66,6 +66,24 @@ Designed as a complementary therapy tool for burn injury rehabilitation. The gam
 - `GameRoundManager.upgradeSeed` 为 0 时每局随机。设为固定非零值，在装备、生命值与选牌路径一致时可复现抽取结果。该值不控制巡逻、位置与掉落。
 - `ExperimentVisualControl` 保留原有 A 至 D 分组。水环境在 A/B 组启用，身体与视角相关的视觉反馈在 A/D 组启用。基础降雪和雪人的攻击动作对所有组可见。新版本调整了难度、反馈与节奏，跨版本比较前应重新确认实验条件。
 
+### 昼夜雪谷
+
+[打开 27 个机位的离线图集](Docs/Snowscape/Valley/index.html) · [Blender 整图](Art/Blender/Valley/SnowVillage.blend) · [模型库和重新导出方法](Art/Blender/Valley/README.md)
+
+| 正午 | 日落 | 极光 |
+| --- | --- | --- |
+| ![正午的钟楼](Docs/Snowscape/Valley/views/hamlet_0.jpg) | ![日落时的钟楼](Docs/Snowscape/Valley/views/hamlet_1.jpg) | ![极光下的钟楼](Docs/Snowscape/Valley/views/hamlet_2.jpg) |
+| ![正午河湾](Docs/Snowscape/Valley/views/mist_0.jpg) | ![日落河湾](Docs/Snowscape/Valley/views/mist_1.jpg) | ![月光下的河湾](Docs/Snowscape/Valley/views/mist_2.jpg) |
+
+图集包含 81 张 Unity 实拍和 8 张历史日景。下载后保留 `views` 和 `original` 文件夹，在浏览器打开 `index.html`。用左右方向键换机位，数字键 1、2、3 切换光照。标有“对比”的机位可以拖动分界线。历史画面和新版取自不同次运行，雪花、水波和粒子的位置会变化。新版水景在图形模式 A 组拍摄，拍摄时隐藏了游戏界面。宝箱开盖图使用原骨骼手动摆姿验证。
+
+| 操作 | PICO 串流手柄 | 电脑键盘 |
+| --- | --- | --- |
+| 调时 | 短按左手 Y，依次切换至清晨 07:00、正午 12:00、日落 17:15 和夜晚 22:00 | 按住 `[` 调早或 `]` 调晚 |
+| 启停自动昼夜 | 长按左手 Y 达 0.8 秒 | 按 `T` |
+
+每次启动默认正午，手动调时会暂停自动循环。同一次运行中，菜单和关卡共用时间。自动循环默认每 24 分钟走完一天，按真实时间推进。Play Mode 下可在“雪境 · 飘雪与落雪”的 `ValleyTime` 组件中调节时间、极光强度和周期。昼夜共用一个投影方向光，窗户和营火在雪地上的暖光来自静态烘焙。
+
 ### 模型和渲染
 
 | 原版雪人和精修模型 · 同光照 | 雪地木屋 · 同机位 |
@@ -81,8 +99,8 @@ Designed as a complementary therapy tool for burn injury rehabilitation. The gam
 | `AlpineFir.snowfir` | 三种雪松、两种枯树、倒木和树桩，分别提供三档网格。针叶、积雪和切端年轮在导入时生成。 |
 | `Lodge.cabin` | 四种房屋各有近远两档。窗光按建筑位置和窗格变化，木屋保留正面与侧面入口。 |
 | `Workshop.winterprops` | 为木桶、手推车、集市摊位、石井、路牌、木桩、栈桥、帐篷和营火导入 19 种模型。石井、单桶和三桶堆使用三档细节，其余使用两档。每一档只有一个子网格。 |
-| `Ridge.snowrelief` | 依据原 FBX 轮廓生成岩石、悬崖、浮冰、石墙和铺地。表面结合项目内的 ROCK-07 岩石贴图、PureNature 雪面法线和风纹，按坡度与凹陷分配积雪。 |
-| `WinterSky.mat` | 采用工程自带的日间天空立方图，在地平线与场景雾色过渡。主光阴影距离在 Performance 和 Quality 配置中分别为 33 和 60 米。 |
+| `Ridge.snowrelief` | 近景从 Blender 模型库导入，保留原有的远景网格生成流程。表面结合项目内的 ROCK-07 岩石贴图、PureNature 雪面法线和风纹，按坡度与凹陷分配积雪。 |
+| `WinterSky.mat` | 沿用日间天空立方图，夜间从极光和星点纹理分开采样，光带随着时间移动。主光阴影距离在 Performance 和 Quality 配置中分别为 33 和 60 米。 |
 
 `Snowfall` 在两个正式场景中替换旧的分区降雪，近景上限 580、远景上限 1330，低画质取 76%。世界坐标中的雪花会在近眼处淡出。撞击雪粉、雪地脚印与空间撞击音分别最多保留 224 个粒子、28 枚脚印和 6 个音源。这些数字是配置上限，实际性能需在目标设备上测量。
 
@@ -162,6 +180,8 @@ if ($job.ExitCode -ne 0) { throw 'Unity 测试失败，请查看日志' }
 
 - `-snowModes` 在普通模式通关、穿过城门、进入传送门、重开与失败回归后，追加简单、困难、无尽模式。每波等待至少一个实际敌人生成，再用计分回调推进目标。无尽模式检查第三波后主动结束。A、B、C 组只在测试运行中切换，正式场景仍使用保存的分组。
 - `-snowBenchmark` 在功能检查后单独加载普通模式。请断开头显并保留图形设备。测试冻结战斗，在四个固定视角下交错渲染 Ultra 和 PCVR，各重复四轮。每个视角按 1832 × 1920 单视角渲染，预热 6 组，再取 25 组的中位数。每组连续渲染 3 次，等待 GPU 回读后将总用时除以 3。结果见日志中的 `BENCH` 和 `Logs/SnowscapeBench` 下的 PNG。两个画质档共享场景优化。结果包含编辑器开销，不能折算成双眼串流帧率。
+- 附加 `-snowNight` 可测 22:00 的起点、灯火村镇、林间极光和营火。夜间与白天的机位不同，报告按各自场景解读。夜景输出在 `Logs/SnowscapeBench/Night`。
+- [本轮渲染记录](Docs/Snowscape/Valley/benchmark.csv) 来自 RTX 4060 Laptop 的 Windows 编辑器。PCVR 档按每个机位四轮的中位数统计，日间为 1.92 至 2.29 毫秒，夜间为 2.40 至 2.60 毫秒。除起点外，两组取景不同。测试使用默认 D 组，未覆盖 A/B 组动态水体、双眼合成、多敌人战斗负荷或 PICO 串流。
 
 射线测试通过 XRUIInputModule 注册两个模拟手柄，经 TrackedDeviceGraphicRaycaster 逐帧检查悬停、按下移出、松开、返回和双手同时提交。握把测试会确认右手动作有绑定，再创建临时的 XR Direct Interactor，调用和握把回调相同的抓取、释放方法。测试会检查重复握持只创建一个选中目标、持球时关闭碰撞、松手后恢复物理飞行。硬件输入事件需在头显中另行验证。
 
