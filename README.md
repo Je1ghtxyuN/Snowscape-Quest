@@ -70,6 +70,8 @@ Designed as a complementary therapy tool for burn injury rehabilitation. The gam
 
 [下载三版建模对比演示](Docs/Snowscape/Models.html)。用浏览器打开这一个 HTML 文件即可离线审阅 16 组 Unity 同机位日景。拖动两条分界线对比原版卡通、程序化精修和 Blender 精修，或选择并排模式同步放大。点击「播放演示」可依次浏览全部 48 张截图。
 
+[下载远山与雪地离线演示](Docs/Snowscape/Horizon.html)。12 组三版同机位日景可用「看山脊」和「看雪面」同步放大。另有 12 组「山雪试调」，用同一机位比较 A 当前版与 B 试调版。B 采用 Blender 生成的连续山脊，调整远山雾效与平地积雪覆盖，仅用于审阅。补拍使用 Unity 的 PCVR 画质和 A 组水环境。游戏默认设置保持原样。
+
 ### 昼夜雪谷
 
 [打开 27 个机位的离线图集](Docs/Snowscape/Valley/index.html) · [Blender 整图](Art/Blender/Valley/SnowVillage.blend) · [模型库和重新导出方法](Art/Blender/Valley/README.md)
